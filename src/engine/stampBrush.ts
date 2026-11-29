@@ -71,7 +71,7 @@ export function stampDabs(s:Stroke,samples:PaintSamples):StampDab[]{
    1-((s.impastoVersion??0)>=7?.36:.78)*(1-clamp(tailPressure))*(1-clamp((samples.total-dist)/tailSpan)**.65):1;
   const radius=Math.max(.35,s.size*.5*width*tipTail*taperFactor(dist,samples.total,s.taperStart,s.taperEnd,Math.max(64,s.size*12)));
   let angle=base,rx=radius*Math.abs(sx),ry=radius*Math.abs(sy);
-  if(s.impastoVersion===9&&s.pressure)rx*=oilBristleSpread(s.size,dist,pressure);
+  if((s.impastoVersion??0)>=9&&s.pressure)rx*=oilBristleSpread(s.size,dist,pressure);
   // Keep the direction available for pigment transport even if tip rotation is disabled.
   if((s.tsFollow||loadByPressure)&&samples.points.length>1){
    let start=segment-1,end=segment;
@@ -135,7 +135,7 @@ export function drawOilPickup(ctx:CanvasRenderingContext2D,base:HTMLCanvasElemen
  const canvas=pickupMask=fit(pickupMask,width,height),mask=canvas.getContext('2d')!;
  if((s.impastoVersion??0)>=8&&!s.transform&&!s.perspective){
   const dabs=stampPlan(s,g).dabs;
-  const transfer=s.impastoVersion===9?.68+.30*wet:.62+.36*wet;
+  const transfer=(s.impastoVersion??0)>=9?.68+.30*wet:.62+.36*wet;
   const pickup=dabs.map(d=>({...d,level:d.level*oilDabCoverage((1-(d.paintLoad??1))*transfer,s.tipSpacing??.055)}));
   if(!pickup.some(d=>d.level>0))return;
   const tint=carriedOilPigment(base,s,dabs,box,baseX,baseY);
@@ -205,7 +205,7 @@ export function stampBounds(s:Stroke,width:number,height:number,g:ReturnType<typ
 }
 /** Actual oil nib extents, including the three-pixel lighting stencil. */
 function oilDabBounds(s:Stroke,dabs:StampDab[],width:number,height:number):RasterRegion{
- const flat=s.oilTip==='bristle'||s.oilTip==='flat'||(s.impastoVersion??0)>=6&&s.pressure&&s.oilTip!=='filbert',pad=5;
+ const flat=s.oilTip==='bristle'||s.oilTip==='flat'||s.impastoVersion===10&&s.pressure||(s.impastoVersion??0)>=6&&s.pressure&&s.oilTip!=='filbert',pad=5;
  let left=Infinity,top=Infinity,right=-Infinity,bottom=-Infinity;
  for(const d of dabs){
   const cos=Math.cos(d.angle),sin=Math.sin(d.angle),x1=d.rx*cos,x2=d.ry*sin,y1=d.rx*sin,y2=d.ry*cos;

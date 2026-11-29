@@ -135,7 +135,7 @@ export function brushCursorTip(brush: BrushSettings, eraser: boolean): BrushTip 
         },
       };
       const tip=shape(sample);
-      if(stamp.impastoVersion===9){
+      if((stamp.impastoVersion??0)>=9){
         if(sample.pen)tip.x*=oilBristleSpread(brush.size,sample.travel??0,sample.pressure);
         tip.thinOutline=true;
       }

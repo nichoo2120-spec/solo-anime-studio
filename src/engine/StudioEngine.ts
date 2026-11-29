@@ -391,7 +391,7 @@ export class StudioEngine {
    ?Math.atan2(p.y-previous.y,p.x-previous.x):this.cursorDirection;
   const tilt=(p??this.cursor) as Point&{az?:number;alt?:number};
   let travel=0;
-  if(this.stroke?.impastoVersion===9&&this.stroke.pressure){
+  if(this.stroke&&(this.stroke.impastoVersion??0)>=9&&this.stroke.pressure){
    const points=this.stroke.points;
    for(let i=points.length-1;i>0&&travel<b.size*.85;i--){
     travel+=Math.hypot(points[i].x-points[i-1].x,points[i].y-points[i-1].y);

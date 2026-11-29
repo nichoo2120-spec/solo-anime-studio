@@ -1,6 +1,7 @@
 import type { ImpastoControls } from '../core/impasto';
 import type { StampDab } from './stampBrush';
 import type { RasterRegion } from './liveRaster';
+import {oilSilhouette} from './oilSilhouette';
 
 // Width is across the bristles. The long axis of each groove is the drag direction.
 const profiles = {
@@ -22,8 +23,9 @@ export function oilContact(s: ImpastoControls, pressure: number, heightOnly = fa
   const tip = s.oilTip ?? 'filbert', profile = profiles[tip];
   const softness = s.oilSoftness ?? .2, strength = s.oilBristles ?? .75;
   const dry = 1 - Math.round(clamp(pressure) * 8) / 8;
-  const irregular = s.impastoVersion === 9;
-  const key = [tip, softness, strength, dry, heightOnly, irregular].join(':');
+  const irregular = (s.impastoVersion ?? 0) >= 9;
+  const silhouette = s.impastoVersion === 10 ? oilSilhouette(tip) : undefined;
+  const key = [tip, softness, strength, dry, heightOnly, irregular, !!silhouette].join(':');
   const hit = cache.get(key);
   if (hit) return hit;
   const size = 128;
@@ -46,11 +48,15 @@ export function oilContact(s: ImpastoControls, pressure: number, heightOnly = fa
       (.06 * (1 - fine) + .095 * (1 - bundle) + .048 * Math.sin(17 * u + .8)) : 0;
     for (let y = 0; y < size; y++) {
       const radius = (across + axial[y]) ** (1 / profile.exponent);
-      const edge = 1 - radius - profile.dry * strength * (.35 + dry) * (1 - groove) - strand * (tipEnds?.[y] ?? 0);
-      const i = (y * size + x) * 4;
+      const index = y * size + x;
+      const edge = silhouette
+        ? silhouette[index] * 1.3 - dry * strength * .028 * (1 - groove)
+        : 1 - radius - profile.dry * strength * (.35 + dry) * (1 - groove) - strand * (tipEnds?.[y] ?? 0);
+      const i = index * 4;
       let gray = 255, alpha = 255;
       if (heightOnly) {
-        const body = profile.crown * (.76 + .24 * (1 - radius * radius));
+        const bodyRadius = silhouette ? Math.min(1, radius * radius) : radius * radius;
+        const body = profile.crown * (.76 + .24 * (1 - bodyRadius));
         gray = Math.round(255 * clamp(ease(edge / .22) * (body - strength * profile.ridge * (1 - groove))));
       } else {
         const coverage = ease(edge / (.025 + softness * .09 + dry * .07));
@@ -82,7 +88,7 @@ export function sweepOilHeight(ctx: CanvasRenderingContext2D, s: ImpastoControls
     // On straight runs the raised centre of adjacent dabs already overlaps.
     // Retain the endpoints, turns and width changes at the full input resolution.
     if (previous && dab !== dabs[dabs.length - 1]) {
-      const step = .18 * Math.min(Math.abs(dab.rx), Math.abs(dab.ry));
+      const step = (s.impastoVersion === 10 ? .09 : .18) * Math.min(Math.abs(dab.rx), Math.abs(dab.ry));
       if ((dab.x - previous.x) ** 2 + (dab.y - previous.y) ** 2 < step * step &&
           Math.abs(dab.angle - previous.angle) < .025 && Math.abs(dab.rx - previous.rx) < .35 &&
           Math.abs(dab.ry - previous.ry) < .35) continue;
