@@ -173,7 +173,10 @@ const combine=(mode:DualMode,a:number,b:number,amount:number)=>{
 };
 /** Bounds of a stamp stroke on a canvas. */
 export function stampBounds(s:Stroke,width:number,height:number,g:ReturnType<typeof strokeGeometry>,plan?:StampPlan):RasterRegion{
- if((s.impastoVersion??0)>=5&&plan&&!s.dbTip&&!s.stampTexture)return oilDabBounds(s,plan.dabs,width,height);
+ // Canvas rounds some rotated antialiased texels differently if the scratch
+ // surface origin changes. Mouse marks retain their original raster bounds.
+ const tightOilBounds=s.impastoVersion===5||s.impastoVersion===6&&s.pressure===true;
+ if(tightOilBounds&&plan&&!s.dbTip&&!s.stampTexture)return oilDabBounds(s,plan.dabs,width,height);
  const pad=Math.ceil(s.size*stampExtent(s)+6);let l=Infinity,t=Infinity,r=-Infinity,b=-Infinity;
  for(const p of [...g.points,...g.cubics.flatMap(c=>[c.c1,c.c2])]){l=Math.min(l,p.x);t=Math.min(t,p.y);r=Math.max(r,p.x);b=Math.max(b,p.y);}
  if(!Number.isFinite(l))return {x:0,y:0,width:0,height:0};
