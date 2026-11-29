@@ -22,7 +22,8 @@ export function oilContact(s: ImpastoControls, pressure: number, heightOnly = fa
   const tip = s.oilTip ?? 'filbert', profile = profiles[tip];
   const softness = s.oilSoftness ?? .2, strength = s.oilBristles ?? .75;
   const dry = 1 - Math.round(clamp(pressure) * 8) / 8;
-  const key = [tip, softness, strength, dry, heightOnly].join(':');
+  const irregular = s.impastoVersion === 9;
+  const key = [tip, softness, strength, dry, heightOnly, irregular].join(':');
   const hit = cache.get(key);
   if (hit) return hit;
   const size = 128;
@@ -30,23 +31,31 @@ export function oilContact(s: ImpastoControls, pressure: number, heightOnly = fa
   const ctx = canvas.getContext('2d')!;
   const pixels = ctx.createImageData(size, size);
   const axial = Array.from({ length: size }, (_, y) => Math.abs((y + .5) * 2 / size - 1) ** profile.exponent);
+  const tipEnds = irregular ? Array.from({ length: size }, (_, y) => Math.abs((y + .5) * 2 / size - 1) ** 2.4) : undefined;
   for (let x = 0; x < size; x++) {
     const u = (x + .5) * 2 / size - 1;
     const across = Math.abs(u) ** profile.exponent;
-    const phase = Math.PI * profile.bundles * u + .72 * Math.sin(5.8 * u + .4);
+    const phase = Math.PI * profile.bundles * u + .72 * Math.sin(5.8 * u + .4)
+      + (irregular ? .52 * Math.sin(14 * u + 1.9) + .3 * Math.sin(31 * u) : 0);
     const bundle = .5 + .5 * Math.cos(phase);
     const fine = .5 + .5 * Math.sin(phase * 3.17 + 1.6 * Math.sin(u * 19));
     const groove = .77 * bundle + .23 * fine;
+    // Keep the bristle lanes aligned with travel, but give neighbouring
+    // bundles different lengths and split the ends of the weaker lanes.
+    const strand = irregular ? strength * (.42 + .58 * dry) *
+      (.06 * (1 - fine) + .095 * (1 - bundle) + .048 * Math.sin(17 * u + .8)) : 0;
     for (let y = 0; y < size; y++) {
       const radius = (across + axial[y]) ** (1 / profile.exponent);
-      const edge = 1 - radius - profile.dry * strength * (.35 + dry) * (1 - groove);
+      const edge = 1 - radius - profile.dry * strength * (.35 + dry) * (1 - groove) - strand * (tipEnds?.[y] ?? 0);
       const i = (y * size + x) * 4;
       let gray = 255, alpha = 255;
       if (heightOnly) {
         const body = profile.crown * (.76 + .24 * (1 - radius * radius));
         gray = Math.round(255 * clamp(ease(edge / .22) * (body - strength * profile.ridge * (1 - groove))));
       } else {
-        alpha = Math.round(255 * ease(edge / (.025 + softness * .09 + dry * .07)));
+        const coverage = ease(edge / (.025 + softness * .09 + dry * .07));
+        const gap = irregular ? ease((radius - .48) / .47) * dry * strength * (1 - groove) ** 3 : 0;
+        alpha = Math.round(255 * coverage * (1 - gap));
       }
       pixels.data[i] = pixels.data[i + 1] = pixels.data[i + 2] = gray;
       pixels.data[i + 3] = alpha;

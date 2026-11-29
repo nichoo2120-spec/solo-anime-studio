@@ -1,6 +1,6 @@
 import {oilNib,shadeImpasto} from './impasto';
 import {carriedOilPigment} from './oilPigment';
-import {oilPaintLoad,oilUsesPressureLoad,oilWidthPressure} from '../core/impasto';
+import {oilBristleSpread,oilPaintLoad,oilUsesPressureLoad,oilWidthPressure} from '../core/impasto';
 import {secondaryBitmapTip} from './bitmapTips';
 import type {BitmapMask} from '../core/bitmapBrush';
 /** v0.5.241 Stamp engine for Tip shape (stretch / squeeze) and Dual Brush.
@@ -71,6 +71,7 @@ export function stampDabs(s:Stroke,samples:PaintSamples):StampDab[]{
    1-((s.impastoVersion??0)>=7?.36:.78)*(1-clamp(tailPressure))*(1-clamp((samples.total-dist)/tailSpan)**.65):1;
   const radius=Math.max(.35,s.size*.5*width*tipTail*taperFactor(dist,samples.total,s.taperStart,s.taperEnd,Math.max(64,s.size*12)));
   let angle=base,rx=radius*Math.abs(sx),ry=radius*Math.abs(sy);
+  if(s.impastoVersion===9&&s.pressure)rx*=oilBristleSpread(s.size,dist,pressure);
   // Keep the direction available for pigment transport even if tip rotation is disabled.
   if((s.tsFollow||loadByPressure)&&samples.points.length>1){
    let start=segment-1,end=segment;
@@ -122,7 +123,7 @@ function oilDabCoverage(load:number,spacing:number){
 }
 function depositLoad(s:Stroke,dab:StampDab){
  const load=dab.paintLoad??1,max=s.oilMaxLoad??1;
- if(s.impastoVersion!==8||max===0)return load;
+ if((s.impastoVersion??0)<8||max===0)return load;
  return load+Math.min(.10,max)*(1-load/max);
 }
 let pickupMask:HTMLCanvasElement|undefined;
@@ -132,9 +133,10 @@ export function drawOilPickup(ctx:CanvasRenderingContext2D,base:HTMLCanvasElemen
  if(!wet)return;
  const {x,y,width,height}=box;
  const canvas=pickupMask=fit(pickupMask,width,height),mask=canvas.getContext('2d')!;
- if(s.impastoVersion===8&&!s.transform&&!s.perspective){
+ if((s.impastoVersion??0)>=8&&!s.transform&&!s.perspective){
   const dabs=stampPlan(s,g).dabs;
-  const pickup=dabs.map(d=>({...d,level:d.level*oilDabCoverage((1-(d.paintLoad??1))*(.62+.36*wet),s.tipSpacing??.055)}));
+  const transfer=s.impastoVersion===9?.68+.30*wet:.62+.36*wet;
+  const pickup=dabs.map(d=>({...d,level:d.level*oilDabCoverage((1-(d.paintLoad??1))*transfer,s.tipSpacing??.055)}));
   if(!pickup.some(d=>d.level>0))return;
   const tint=carriedOilPigment(base,s,dabs,box,baseX,baseY);
   if(!tint)return;

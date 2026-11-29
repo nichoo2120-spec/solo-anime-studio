@@ -1,4 +1,5 @@
 import {oilNib} from './impasto';
+import {oilBristleSpread} from '../core/impasto';
 import type {BitmapMask} from '../core/bitmapBrush';
 import type {BrushShapeControls} from '../core/brushShape';
 import type {BrushCursorStyle} from '../core/brushCursor';
@@ -17,8 +18,8 @@ import {TipOutlineCache, tipTransform, type OutlinePoint, type TipMaskSource} fr
 import {watercolorShapePath} from './watercolorShapes';
 import type {BrushSettings} from './StudioEngine';
 
-type Sample = {direction: number; pressure: number; speed: number; drawing?: boolean; pen?: boolean; az?: number; alt?: number};
-type Tip = {mask?: TipMaskSource; path?: () => Path2D; x: number; y: number; angle: number; scatter?: number};
+type Sample = {direction: number; pressure: number; speed: number; drawing?: boolean; pen?: boolean; travel?: number; az?: number; alt?: number};
+type Tip = {mask?: TipMaskSource; path?: () => Path2D; x: number; y: number; angle: number; scatter?: number; thinOutline?: boolean};
 type BrushTip = (sample: Sample) => Tip;
 const tau = Math.PI * 2, degrees = Math.PI / 180;
 const round: Tip = {x: 1, y: 1, angle: 0};
@@ -133,7 +134,12 @@ export function brushCursorTip(brush: BrushSettings, eraser: boolean): BrushTip 
           return {width,height,alpha};
         },
       };
-      return {...shape(sample),mask};
+      const tip=shape(sample);
+      if(stamp.impastoVersion===9){
+        if(sample.pen)tip.x*=oilBristleSpread(brush.size,sample.travel??0,sample.pressure);
+        tip.thinOutline=true;
+      }
+      return {...tip,mask};
     };
   }
   if (!eraser && stamp.stampTip) return paint(stamp.stampTip, 0, 0, stamp.stampHardness, stamp.stampTexture, true);
@@ -200,12 +206,12 @@ function circlePath() {
   return unitCircle;
 }
 
-function doubleStroke(ctx: CanvasRenderingContext2D, path: Path2D) {
+function doubleStroke(ctx: CanvasRenderingContext2D, path: Path2D, thin=false) {
   ctx.strokeStyle = '#141414';
-  ctx.lineWidth = 2.5;
+  ctx.lineWidth = thin ? 1.35 : 2.5;
   ctx.stroke(path);
   ctx.strokeStyle = '#fff';
-  ctx.lineWidth = 1;
+  ctx.lineWidth = thin ? .55 : 1;
   ctx.stroke(path);
 }
 
@@ -222,7 +228,7 @@ export function paintBrushTipCursor(
       const outline = (model.mask && outlines.get(model.mask, extent)) || model.path?.() || circlePath();
       const path = new Path2D();
       path.addPath(outline, new DOMMatrix(tipTransform(x, y, diameter, model.angle + viewRotation, model.x, model.y)));
-      doubleStroke(ctx, path);
+      doubleStroke(ctx, path,model.thinOutline);
       radius = Math.max(radius, extent * .81);
     }
     if (scatter > 0) {
@@ -236,7 +242,8 @@ export function paintBrushTipCursor(
       radius = Math.max(radius, scatter);
     }
   }
-  if (style === 'crosshair' || style === 'tip-crosshair' || (style === 'tip' || style === 'circle') && (diameter < 4 || diameter >= 128)) {
+  if (style === 'crosshair' || style === 'tip-crosshair' || (style === 'tip' || style === 'circle') &&
+      (diameter < 4 || diameter >= 128 && !tip.thinOutline)) {
     const crosshair = new Path2D();
     crosshair.moveTo(x - 5, y);
     crosshair.lineTo(x + 5, y);

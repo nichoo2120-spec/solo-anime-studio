@@ -1,6 +1,6 @@
 export const oilCategory='Oil / Impasto' as const;
 export type ImpastoControls={
- impastoVersion?:1|2|3|4|5|6|7|8;
+ impastoVersion?:1|2|3|4|5|6|7|8|9;
  oilJitter?:number;
  oilDepth?:number;
  oilLight?:number;
@@ -26,9 +26,14 @@ export function oilWidthPressure(s:ImpastoControls,pressure:number){
  if((s.impastoVersion??0)>=3)return pressure*(.8+.2*pressure);
  return s.impastoVersion===2?pressure*pressure*(3-2*pressure):pressure;
 }
+export function oilBristleSpread(size:number,distance:number,pressure:number){
+ const travel=Math.min(1,distance/Math.max(1,size*.85));
+ const spread=.36-.27*pressure;
+ return 1+spread*travel*travel*(3-2*travel);
+}
 export const oilTips=['sketch','filbert','bristle','flat','highlight'] as const;
 export function impastoMetadata(s:ImpastoControls):ImpastoControls{
- if((s.impastoVersion!==1&&s.impastoVersion!==2&&s.impastoVersion!==3&&s.impastoVersion!==4&&s.impastoVersion!==5&&s.impastoVersion!==6&&s.impastoVersion!==7&&s.impastoVersion!==8)||!s.oilTip||!oilTips.includes(s.oilTip))return {};
+ if((s.impastoVersion!==1&&s.impastoVersion!==2&&s.impastoVersion!==3&&s.impastoVersion!==4&&s.impastoVersion!==5&&s.impastoVersion!==6&&s.impastoVersion!==7&&s.impastoVersion!==8&&s.impastoVersion!==9)||!s.oilTip||!oilTips.includes(s.oilTip))return {};
  const limit=(n:number|undefined,fallback:number,min=0,max=1)=>Number.isFinite(n)?Math.min(max,Math.max(min,n!)):fallback;
  const minLoad=limit(s.oilMinLoad,0),maxLoad=limit(s.oilMaxLoad,1,minLoad);
  return {...((s.impastoVersion??0)>=5?{oilPressureLoad:s.oilPressureLoad!==false,oilMinLoad:minLoad,oilMaxLoad:maxLoad}:{}),impastoVersion:s.impastoVersion,...(s.impastoVersion>=2?{oilJitter:limit(s.oilJitter,.065)}:{}),oilTip:s.oilTip,oilDepth:limit(s.oilDepth,.65),oilLight:limit(s.oilLight,-135,-180,180),

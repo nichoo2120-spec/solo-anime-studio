@@ -390,8 +390,15 @@ export class StudioEngine {
   const direction=previous&&p&&Math.hypot(p.x-previous.x,p.y-previous.y)>0
    ?Math.atan2(p.y-previous.y,p.x-previous.x):this.cursorDirection;
   const tilt=(p??this.cursor) as Point&{az?:number;alt?:number};
+  let travel=0;
+  if(this.stroke?.impastoVersion===9&&this.stroke.pressure){
+   const points=this.stroke.points;
+   for(let i=points.length-1;i>0&&travel<b.size*.85;i--){
+    travel+=Math.hypot(points[i].x-points[i-1].x,points[i].y-points[i-1].y);
+   }
+  }
   const tip=this.cursorStyle==='tip'||this.cursorStyle==='tip-crosshair'
-   ?this.cursorTip({direction,pressure:response,speed:p?.v??1,drawing:!!previous,pen:this.stroke?.pressure??this.brush.pressure,az:tilt.az,alt:tilt.alt})
+   ?this.cursorTip({direction,pressure:response,speed:p?.v??1,drawing:!!previous,pen:this.stroke?.pressure??this.brush.pressure,travel,az:tilt.az,alt:tilt.alt})
    :roundBrushCursor({direction:0,pressure:1,speed:1});
   const {x,y}=position;
   const r=paintBrushTipCursor(ctx,this.cursorStyle,tip,x,y,b.size*this.view.zoom*factor,this.view.rotation);

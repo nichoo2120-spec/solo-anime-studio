@@ -30,7 +30,8 @@ export function carriedOilPigment(base: HTMLCanvasElement, s: Stroke, dabs: Stam
  const ctx = tint.getContext('2d')!;
  ctx.clearRect(0, 0, box.width, box.height);
  ctx.lineCap = 'round';
- const reach = Math.max(2, s.size * .25), carry = Math.max(4, s.size * (.18 + (s.oilPickup ?? .15) * 1.5));
+ const reach = Math.max(2, s.size * .25);
+ const carry = Math.max(4, s.size * ((s.impastoVersion === 9 ? .33 : .18) + (s.oilPickup ?? .15) * 1.5));
  let r = 0, g = 0, b = 0, amount = 0;
  let previous: {x: number; y: number; color: string; amount: number} | undefined;
  for (const dab of dabs) {
