@@ -1,7 +1,7 @@
 {
   "name": "solo-anime-studio",
   "private": true,
-  "version": "0.5.267",
+  "version": "0.5.268",
   "type": "module",
   "scripts": {
     "dev": "vite --host 127.0.0.1",
@@ -50,7 +50,8 @@
     "react-dom": "^19.2.0",
     "lucide-react": "^0.468.0",
     "electron": "^45.2.1",
-    "electron-builder": "^26.18.0"
+    "electron-builder": "^26.18.0",
+    "esbuild": "0.28.2"
   },
   "main": "electron/main.cjs",
   "description": "Solo Anime Studio - 2D anime drawing and animation studio",

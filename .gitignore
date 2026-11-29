@@ -9,6 +9,7 @@ test-results/
 playwright-report/
 blob-report/
 coverage/
+build/generated/updater-runtime.cjs
 tests/**/out/
 tests/**/*.mp4
 tests/**/*.webm

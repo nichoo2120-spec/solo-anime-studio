@@ -43,7 +43,7 @@ function ulog(...a) {
 
 const updates = require('./updates.cjs').createUpdates({
   app, dialog, getWindow: () => win,
-  loadUpdater: () => require('electron-updater').autoUpdater, log: ulog,
+  loadUpdater: () => require('../build/generated/updater-runtime.cjs').autoUpdater, log: ulog,
 });
 const manualCheck = () => updates.check();
 

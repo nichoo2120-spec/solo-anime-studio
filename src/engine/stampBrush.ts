@@ -81,7 +81,7 @@ export function stampDabs(s:Stroke,samples:PaintSamples):StampDab[]{
    }
    const from=samples.points[start]??a,to=samples.points[end]??b;
    const dx=to.x-from.x,dy=to.y-from.y;
-   if(s.impastoVersion!==5||!s.pressure||dx*dx+dy*dy>.04)heading=Math.atan2(dy,dx);
+   if((s.impastoVersion??0)<5||!s.pressure||dx*dx+dy*dy>.04)heading=Math.atan2(dy,dx);
    if(s.tsFollow)angle+=heading+Math.PI/2;
   }
   if(s.tsTilt){const tilt=tiltAt(raw,cum,samples.total?dist/samples.total:0);if(tilt){angle+=tilt.az*Math.PI/180;const lean=1-clamp(tilt.alt/90);rx*=1+1.5*lean;}}
@@ -173,7 +173,7 @@ const combine=(mode:DualMode,a:number,b:number,amount:number)=>{
 };
 /** Bounds of a stamp stroke on a canvas. */
 export function stampBounds(s:Stroke,width:number,height:number,g:ReturnType<typeof strokeGeometry>,plan?:StampPlan):RasterRegion{
- if(s.impastoVersion===5&&plan&&!s.dbTip&&!s.stampTexture)return oilDabBounds(s,plan.dabs,width,height);
+ if((s.impastoVersion??0)>=5&&plan&&!s.dbTip&&!s.stampTexture)return oilDabBounds(s,plan.dabs,width,height);
  const pad=Math.ceil(s.size*stampExtent(s)+6);let l=Infinity,t=Infinity,r=-Infinity,b=-Infinity;
  for(const p of [...g.points,...g.cubics.flatMap(c=>[c.c1,c.c2])]){l=Math.min(l,p.x);t=Math.min(t,p.y);r=Math.max(r,p.x);b=Math.max(b,p.y);}
  if(!Number.isFinite(l))return {x:0,y:0,width:0,height:0};
@@ -181,7 +181,7 @@ export function stampBounds(s:Stroke,width:number,height:number,g:ReturnType<typ
 }
 /** Actual oil nib extents, including the three-pixel lighting stencil. */
 function oilDabBounds(s:Stroke,dabs:StampDab[],width:number,height:number):RasterRegion{
- const flat=s.oilTip==='bristle'||s.oilTip==='flat',pad=5;
+ const flat=s.oilTip==='bristle'||s.oilTip==='flat'||s.impastoVersion===6&&s.pressure&&s.oilTip!=='filbert',pad=5;
  let left=Infinity,top=Infinity,right=-Infinity,bottom=-Infinity;
  for(const d of dabs){
   const cos=Math.cos(d.angle),sin=Math.sin(d.angle),x1=d.rx*cos,x2=d.ry*sin,y1=d.rx*sin,y2=d.ry*cos;
@@ -214,7 +214,7 @@ export function drawStampStroke(ctx:CanvasRenderingContext2D,s:Stroke,g:ReturnTy
  if(s.natureVersion===1){drawNatureStroke(ctx,s,g,clip);return clip;}
  const m=ctx.getTransform(),inv=m.inverse(),corners=[[0,0],[ctx.canvas.width,0],[0,ctx.canvas.height],[ctx.canvas.width,ctx.canvas.height]].map(([x,y])=>({x:inv.a*x+inv.c*y+inv.e,y:inv.b*x+inv.d*y+inv.f}));
  const vl=Math.floor(Math.min(...corners.map(c=>c.x))),vt=Math.floor(Math.min(...corners.map(c=>c.y))),vr=Math.ceil(Math.max(...corners.map(c=>c.x))),vb=Math.ceil(Math.max(...corners.map(c=>c.y)));
- const prepared=given??(s.impastoVersion===5?stampPlan(s,g):undefined);
+ const prepared=given??((s.impastoVersion??0)>=5?stampPlan(s,g):undefined);
  const full=stampBounds(s,1e7,1e7,g,prepared);let x0=Math.max(full.x,vl),y0=Math.max(full.y,vt),x1=Math.min(full.x+full.width,vr),y1=Math.min(full.y+full.height,vb);
  // Live redraw of only the changed area: the result is per pixel the same as a full redraw.
  if(clip&&!s.impastoVersion){x0=Math.max(x0,clip.x);y0=Math.max(y0,clip.y);x1=Math.min(x1,clip.x+clip.width);y1=Math.min(y1,clip.y+clip.height);}

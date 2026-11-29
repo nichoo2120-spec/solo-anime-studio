@@ -86,7 +86,7 @@ export class LiveStrokeRaster{
     this.stampRegion=now;this.stampPlan=plan;this.id=stroke.id;this.previous=geometry;this.hadSingle=!geometry.cubics.length;this.lastRegion=clip&&clip.width&&clip.height?clip:{x:0,y:0,width:0,height:0};
     return clip?clip.width*clip.height:0;
    }
-   if(stroke.impastoVersion===5&&this.id!==stroke.id&&this.stampRegion&&identity){
+   if((stroke.impastoVersion??0)>=5&&this.id!==stroke.id&&this.stampRegion&&identity){
     const oldBox=this.stampRegion;ctx.clearRect(oldBox.x,oldBox.y,oldBox.width,oldBox.height);
    }
    const region=now?(prev?union(prev,now):now):undefined;
