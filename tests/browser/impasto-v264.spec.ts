@@ -1,10 +1,10 @@
 import {expect,test} from '@playwright/test';
 
-test('all five oil brushes keep the displayed 50 px stroke and raw cursor position at release',async({page})=>{
+for(const wet of [false,true])test(`all five oil brushes keep the displayed 50 px stroke and raw cursor position at release ${wet?'over two colors':'on blank paper'}`,async({page})=>{
  await page.goto('/');
- const results=await page.evaluate(async()=>{
+ const results=await page.evaluate(async wet=>{
   const load=(path:string)=>import(path);
-  const {newProject}=await load('/src/core/model.ts');
+  const {activeLayer,newProject}=await load('/src/core/model.ts');
   const {DocumentStore}=await load('/src/core/history.ts');
   const {StudioEngine}=await load('/src/engine/StudioEngine.ts');
   const {stockPresets}=await load('/src/core/brushes.ts');
@@ -12,7 +12,12 @@ test('all five oil brushes keep the displayed 50 px stroke and raw cursor positi
   canvas.style.cssText='position:fixed;left:0;top:0;width:640px;height:480px';
   document.body.append(canvas);
   canvas.setPointerCapture=()=>{};canvas.hasPointerCapture=()=>false;
-  const store=new DocumentStore(newProject('Oil release',640,480)),engine=new StudioEngine(canvas,store,()=>{});
+  const project=newProject('Oil release',640,480);
+  if(wet)activeLayer(project).operations=[
+   {id:'green',kind:'stroke',tool:'brush',color:'#23a835',size:165,opacity:1,pressure:false,response:1,points:[{x:200,y:120,p:1},{x:200,y:320,p:1}]},
+   {id:'red',kind:'stroke',tool:'brush',color:'#cc241e',size:165,opacity:1,pressure:false,response:1,points:[{x:355,y:120,p:1},{x:355,y:320,p:1}]},
+  ];
+  const store=new DocumentStore(project),engine=new StudioEngine(canvas,store,()=>{});
   engine.setView({x:0,y:0,zoom:1,rotation:0});
   const info=engine as any;
   const read=()=>canvas.getContext('2d')!.getImageData(0,0,canvas.width,canvas.height).data;
@@ -36,7 +41,7 @@ test('all five oil brushes keep the displayed 50 px stroke and raw cursor positi
    }
   }finally{engine.dispose();canvas.remove();}
   return results;
- });
+ },wet);
  expect(results).toHaveLength(5);
  for(const result of results){
   expect.soft(result.diff,result.id).toBe(0);

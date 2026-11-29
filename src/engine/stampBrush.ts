@@ -1,4 +1,5 @@
 import {oilNib,shadeImpasto} from './impasto';
+import {carriedOilPigment} from './oilPigment';
 import {oilPaintLoad,oilUsesPressureLoad,oilWidthPressure} from '../core/impasto';
 import {secondaryBitmapTip} from './bitmapTips';
 import type {BitmapMask} from '../core/bitmapBrush';
@@ -67,7 +68,7 @@ export function stampDabs(s:Stroke,samples:PaintSamples):StampDab[]{
   const eased=oilWidthPressure(s,pressure);
   const width=s.pressure&&s.pressureWidth!==false||s.velocityTaper?widthResponse(eased*(s.velocityTaper?p.v:1),s):1;
   const tipTail=(s.impastoVersion??0)>=3&&tailSpan>0&&s.pressure&&s.pressureWidth!==false?
-   1-(s.impastoVersion===7?.36:.78)*(1-clamp(tailPressure))*(1-clamp((samples.total-dist)/tailSpan)**.65):1;
+   1-((s.impastoVersion??0)>=7?.36:.78)*(1-clamp(tailPressure))*(1-clamp((samples.total-dist)/tailSpan)**.65):1;
   const radius=Math.max(.35,s.size*.5*width*tipTail*taperFactor(dist,samples.total,s.taperStart,s.taperEnd,Math.max(64,s.size*12)));
   let angle=base,rx=radius*Math.abs(sx),ry=radius*Math.abs(sy);
   // Keep the direction available for pigment transport even if tip rotation is disabled.
@@ -119,6 +120,11 @@ function stamp(ctx:CanvasRenderingContext2D,dabs:StampDab[],tip:Parameters<typeo
 function oilDabCoverage(load:number,spacing:number){
  return load>=1?1:1-(1-load)**(2*Math.max(.02,Math.min(.5,spacing)));
 }
+function depositLoad(s:Stroke,dab:StampDab){
+ const load=dab.paintLoad??1,max=s.oilMaxLoad??1;
+ if(s.impastoVersion!==8||max===0)return load;
+ return load+Math.min(.10,max)*(1-load/max);
+}
 let pickupMask:HTMLCanvasElement|undefined;
 export function drawOilPickup(ctx:CanvasRenderingContext2D,base:HTMLCanvasElement,s:Stroke,g:ReturnType<typeof strokeGeometry>,box:RasterRegion,baseX=0,baseY=0){
  if(!s.stampTip||!box.width||!box.height)return;
@@ -126,6 +132,20 @@ export function drawOilPickup(ctx:CanvasRenderingContext2D,base:HTMLCanvasElemen
  if(!wet)return;
  const {x,y,width,height}=box;
  const canvas=pickupMask=fit(pickupMask,width,height),mask=canvas.getContext('2d')!;
+ if(s.impastoVersion===8&&!s.transform&&!s.perspective){
+  const dabs=stampPlan(s,g).dabs;
+  const pickup=dabs.map(d=>({...d,level:d.level*oilDabCoverage((1-(d.paintLoad??1))*(.62+.36*wet),s.tipSpacing??.055)}));
+  if(!pickup.some(d=>d.level>0))return;
+  const tint=carriedOilPigment(base,s,dabs,box,baseX,baseY);
+  if(!tint)return;
+  mask.clearRect(0,0,width,height);
+  stamp(mask,pickup,s.stampTip,s.stampHardness??.7,s.stampTexture??0,x,y,undefined,undefined,s);
+  mask.globalCompositeOperation='source-in';
+  mask.drawImage(tint,0,0);
+  mask.globalCompositeOperation='source-over';
+  ctx.drawImage(canvas,x,y);
+  return;
+ }
  const buckets:StampDab[][]=Array.from({length:8},()=>[]);
  const dirs=Math.PI/4;
  for(const d of stampPlan(s,g).dabs){
@@ -224,7 +244,7 @@ export function drawStampStroke(ctx:CanvasRenderingContext2D,s:Stroke,g:ReturnTy
  if(!box.width||!box.height||!s.stampTip)return undefined;
  const plan=prepared??stampPlan(s,g),dabs=clip&&!s.impastoVersion?plan.dabs.filter(d=>touches(d,box)):plan.dabs,dual=clip&&!s.impastoVersion?plan.dual.filter(d=>touches(d,box)):plan.dual;
  const A=surfaceA=fit(surfaceA,box.width,box.height),ac=A.getContext('2d',{willReadFrequently:!!s.dbTip})!;ac.clearRect(0,0,box.width,box.height);
- stamp(ac,(deposit||heightOnly)&&oilUsesPressureLoad(s)?dabs.map(d=>({...d,level:d.level*oilDabCoverage(d.paintLoad??1,s.tipSpacing??.055)})):dabs,s.stampTip,s.stampHardness??.7,s.stampTexture??0,box.x,box.y,undefined,undefined,s.impastoVersion?s:undefined);
+ stamp(ac,(deposit||heightOnly)&&oilUsesPressureLoad(s)?dabs.map(d=>({...d,level:d.level*oilDabCoverage(depositLoad(s,d),s.tipSpacing??.055)})):dabs,s.stampTip,s.stampHardness??.7,s.stampTexture??0,box.x,box.y,undefined,undefined,s.impastoVersion?s:undefined);
  if(s.dbTip){
   const B=surfaceB=fit(surfaceB,box.width,box.height),bc=B.getContext('2d',{willReadFrequently:true})!;bc.clearRect(0,0,box.width,box.height);
   stamp(bc,dual,s.dbTip,s.dbHardness??.7,s.dbTexture??0,box.x,box.y,s.dbNatureTip,s.dbBitmap);

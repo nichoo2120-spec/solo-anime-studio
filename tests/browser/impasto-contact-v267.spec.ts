@@ -63,7 +63,7 @@ test('oil pressure picks up pigment before laying down fresh colour and rotates 
   const {brushCursorTip}=await load('/src/engine/brushTipCursor.ts');
   const {finalGeometry}=await load('/src/engine/geometryCache.ts');
   const settings=stockPresets.find((preset:any)=>preset.id==='oil-flat').settings;
-  const make=(p:number)=>({...brushStrokeMetadata(settings,true),id:'oil-load',kind:'stroke',tool:'brush',size:90,opacity:1,
+  const make=(p:number)=>({...brushStrokeMetadata(settings,true),impastoVersion:7,id:'oil-load',kind:'stroke',tool:'brush',size:90,opacity:1,
    pressure:true,pressureWidth:true,response:1,color:'#113fe8',points:[{x:60,y:75,p},{x:120,y:75,p},{x:220,y:75,p}]});
   const context=()=>Object.assign(document.createElement('canvas'),{width:280,height:150}).getContext('2d',{willReadFrequently:true})!;
   function render(s:any,withPaint:boolean,full=false){
