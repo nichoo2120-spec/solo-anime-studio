@@ -1,4 +1,4 @@
-import type {ImpastoControls} from '../core/impasto';
+import {oilWidthPressure,type ImpastoControls} from '../core/impasto';
 import {loadPenSettings,mapPenPressure} from '../core/penPressure';
 import {blendTiming} from './blendTiming';
 import {warmMixer} from './gpuMixer';
@@ -379,7 +379,7 @@ export class StudioEngine {
   const velocity=this.stroke?.velocityTaper?p?.v??1:1;
   const oil=(this.stroke?.impastoVersion??0)>=5;
   const factor=this.stroke&&(this.stroke.pressure&&b.pressureWidth!==false||this.stroke.velocityTaper)?
-   widthResponse((oil?response*(.8+.2*response):response)*velocity,b):1;
+   widthResponse((oil?oilWidthPressure(b,response):response)*velocity,b):1;
   let previous=this.stroke?.points.at(-2);
   if(oil&&p&&this.stroke){
    const points=this.stroke.points;

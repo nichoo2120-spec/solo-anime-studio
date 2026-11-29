@@ -1,5 +1,5 @@
 import {oilNib,shadeImpasto} from './impasto';
-import {oilPaintLoad,oilUsesPressureLoad} from '../core/impasto';
+import {oilPaintLoad,oilUsesPressureLoad,oilWidthPressure} from '../core/impasto';
 import {secondaryBitmapTip} from './bitmapTips';
 import type {BitmapMask} from '../core/bitmapBrush';
 /** v0.5.241 Stamp engine for Tip shape (stretch / squeeze) and Dual Brush.
@@ -64,11 +64,10 @@ export function stampDabs(s:Stroke,samples:PaintSamples):StampDab[]{
   const a=samples.points[Math.max(0,segment-1)]??samples.points[0],b=samples.points[segment]??a,start=samples.arc[segment-1]??0,span=(samples.arc[segment]??0)-start,t=span?clamp((dist-start)/span):0;
   const p={x:a.x+(b.x-a.x)*t,y:a.y+(b.y-a.y)*t,p:a.p+(b.p-a.p)*t,v:(a.v??.65)+((b.v??.65)-(a.v??.65))*t};
   const pressure=s.pressure?pressureResponse(p.p**s.response,s.pressureCurve):1;
-  const eased=(s.impastoVersion??0)>=3?pressure*(.8+.2*pressure):
-   s.impastoVersion===2?pressure*pressure*(3-2*pressure):pressure;
+  const eased=oilWidthPressure(s,pressure);
   const width=s.pressure&&s.pressureWidth!==false||s.velocityTaper?widthResponse(eased*(s.velocityTaper?p.v:1),s):1;
   const tipTail=(s.impastoVersion??0)>=3&&tailSpan>0&&s.pressure&&s.pressureWidth!==false?
-   1-.78*(1-clamp(tailPressure))*(1-clamp((samples.total-dist)/tailSpan)**.65):1;
+   1-(s.impastoVersion===7?.36:.78)*(1-clamp(tailPressure))*(1-clamp((samples.total-dist)/tailSpan)**.65):1;
   const radius=Math.max(.35,s.size*.5*width*tipTail*taperFactor(dist,samples.total,s.taperStart,s.taperEnd,Math.max(64,s.size*12)));
   let angle=base,rx=radius*Math.abs(sx),ry=radius*Math.abs(sy);
   // Keep the direction available for pigment transport even if tip rotation is disabled.
@@ -175,7 +174,7 @@ const combine=(mode:DualMode,a:number,b:number,amount:number)=>{
 export function stampBounds(s:Stroke,width:number,height:number,g:ReturnType<typeof strokeGeometry>,plan?:StampPlan):RasterRegion{
  // Canvas rounds some rotated antialiased texels differently if the scratch
  // surface origin changes. Mouse marks retain their original raster bounds.
- const tightOilBounds=s.impastoVersion===5||s.impastoVersion===6&&s.pressure===true;
+ const tightOilBounds=s.impastoVersion===5||(s.impastoVersion??0)>=6&&s.pressure===true;
  if(tightOilBounds&&plan&&!s.dbTip&&!s.stampTexture)return oilDabBounds(s,plan.dabs,width,height);
  const pad=Math.ceil(s.size*stampExtent(s)+6);let l=Infinity,t=Infinity,r=-Infinity,b=-Infinity;
  for(const p of [...g.points,...g.cubics.flatMap(c=>[c.c1,c.c2])]){l=Math.min(l,p.x);t=Math.min(t,p.y);r=Math.max(r,p.x);b=Math.max(b,p.y);}
@@ -184,7 +183,7 @@ export function stampBounds(s:Stroke,width:number,height:number,g:ReturnType<typ
 }
 /** Actual oil nib extents, including the three-pixel lighting stencil. */
 function oilDabBounds(s:Stroke,dabs:StampDab[],width:number,height:number):RasterRegion{
- const flat=s.oilTip==='bristle'||s.oilTip==='flat'||s.impastoVersion===6&&s.pressure&&s.oilTip!=='filbert',pad=5;
+ const flat=s.oilTip==='bristle'||s.oilTip==='flat'||(s.impastoVersion??0)>=6&&s.pressure&&s.oilTip!=='filbert',pad=5;
  let left=Infinity,top=Infinity,right=-Infinity,bottom=-Infinity;
  for(const d of dabs){
   const cos=Math.cos(d.angle),sin=Math.sin(d.angle),x1=d.rx*cos,x2=d.ry*sin,y1=d.rx*sin,y2=d.ry*cos;

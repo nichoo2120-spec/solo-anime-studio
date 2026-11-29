@@ -29,7 +29,7 @@ test('each pen tip leaves a crowned end and its own continuous bristle relief', 
   expect(brushes).toHaveLength(5);
   expect(new Set(brushes.map(b => b.profile)).size).toBe(5);
   for (const brush of brushes) {
-    expect(brush.version).toBe(6);
+    expect(brush.version).toBe(7);
     expect(brush.relief).toBeGreaterThan(2);
     expect(brush.drift).toBeLessThanOrEqual(3);
     expect(brush.capSteps).toBeGreaterThan(4);
