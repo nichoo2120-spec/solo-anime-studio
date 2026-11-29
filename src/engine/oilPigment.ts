@@ -25,7 +25,7 @@ export function carriedOilPigment(base: HTMLCanvasElement, s: Stroke, dabs: Stam
  read.clearRect(0, 0, sw, sh);
  read.drawImage(base, left - baseX, top - baseY, w, h, 0, 0, w / scale, h / scale);
  const pixels = read.getImageData(0, 0, sw, sh).data;
- const loadsFreshPaint = s.impastoVersion === 11;
+ const loadsFreshPaint = (s.impastoVersion ?? 0) >= 11;
  const offsetX = loadsFreshPaint ? box.x % scale : 0, offsetY = loadsFreshPaint ? box.y % scale : 0;
  const tintWidth = loadsFreshPaint ? Math.ceil((box.width + offsetX) / scale) : box.width;
  const tintHeight = loadsFreshPaint ? Math.ceil((box.height + offsetY) / scale) : box.height;

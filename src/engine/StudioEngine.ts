@@ -298,10 +298,10 @@ export class StudioEngine {
      const restored=this.previewUnion(prior,bounds);
      pc.clearRect(restored.x,restored.y,restored.width,restored.height);
      if(restored.width&&restored.height)pc.drawImage(base,restored.x,restored.y,restored.width,restored.height,restored.x,restored.y,restored.width,restored.height);
-     compositePaintStroke(pc,this.scratch,snapshot,0,0,bounds,base);
+     compositePaintStroke(pc,this.scratch,snapshot,0,0,bounds,base,this.oilPigmentFor(snapshot,layer,doc));
     }else{
      pc.clearRect(0,0,doc.width,doc.height);pc.drawImage(base,0,0);
-     compositePaintStroke(pc,this.scratch,snapshot,0,0,bounds,base);
+     compositePaintStroke(pc,this.scratch,snapshot,0,0,bounds,base,this.oilPigmentFor(snapshot,layer,doc));
     }
     // Use the known source identity, preserving the same final pigment math
     // without matching/readback and a second canonical layer simulation.
@@ -324,11 +324,15 @@ export class StudioEngine {
   const x=Math.min(a.x,b.x),y=Math.min(a.y,b.y);
   return {x,y,width:Math.max(a.x+a.width,b.x+b.width)-x,height:Math.max(a.y+a.height,b.y+b.height)-y};
  }
- private paintPreviewRegion(ctx:CanvasRenderingContext2D,base:HTMLCanvasElement,stroke:Stroke,region:RasterRegion){
+ private oilPigmentFor(stroke:Stroke,layer:Layer,p:Project){
+  if(stroke.impastoVersion===12&&stroke.pressure&&stroke.oilPressureLoad!==false&&stroke.oilPickup&&!stroke.brushBlendVersion)
+   return this.renderer.getOilPigment(layer,p);
+ }
+ private paintPreviewRegion(ctx:CanvasRenderingContext2D,base:HTMLCanvasElement,stroke:Stroke,region:RasterRegion,pigment?:HTMLCanvasElement){
   const {x,y,width,height}=region;
   if(!width||!height)return;
   ctx.clearRect(x,y,width,height);ctx.drawImage(base,x,y,width,height,x,y,width,height);
-  compositePaintStroke(ctx,this.scratch,stroke,0,0,region,base);
+  compositePaintStroke(ctx,this.scratch,stroke,0,0,region,base,pigment);
  }
  private rasterCacheTimer?:ReturnType<typeof setTimeout>;
  private scheduleRasterCache(){if(this.rasterCacheTimer)clearTimeout(this.rasterCacheTimer);this.rasterCacheTimer=setTimeout(async()=>{this.rasterCacheTimer=undefined;if(this.disposed||this.drawing)return;const p=this.store.getSnapshot(),renderer=this.renderer;await renderer.whenSettled();if(!this.disposed&&!this.drawing&&this.store.getSnapshot()===p)void cacheProjectRasters(p,renderer);},3000);}
@@ -846,10 +850,10 @@ export class StudioEngine {
      this.previewRestore=undefined;
      if(samePreview&&denseStroke?.silkBlendVersion&&!this.strokeMirror){
       applySilkBlend(pc,this.scratch,denseStroke,0,0,undefined,c);
-     }else if(dirty&&denseStroke){this.paintPreviewRegion(pc,c,denseStroke,dirty);}
+     }else if(dirty&&denseStroke){this.paintPreviewRegion(pc,c,denseStroke,dirty,this.oilPigmentFor(denseStroke,displayed,p));}
      else{
       pc.clearRect(0,0,p.width,p.height);pc.drawImage(c,0,0);
-      if(denseStroke){compositePaintStroke(pc,this.scratch,denseStroke,0,0,undefined,c);if(this.strokeMirror){const reflected=this.mirrorSurface??=makeCanvas(p.width,p.height);if(reflected.width!==p.width)reflected.width=p.width;if(reflected.height!==p.height)reflected.height=p.height;const rc=reflected.getContext('2d')!;rc.clearRect(0,0,p.width,p.height);rc.save();rc.transform(...this.strokeMirror.matrix);rc.drawImage(this.scratch,0,0);rc.restore();compositePaintStroke(pc,reflected,reflectedStroke(denseStroke,this.strokeMirror.matrix,this.strokeMirror.id));}}
+      if(denseStroke){compositePaintStroke(pc,this.scratch,denseStroke,0,0,undefined,c,this.oilPigmentFor(denseStroke,displayed,p));if(this.strokeMirror){const reflected=this.mirrorSurface??=makeCanvas(p.width,p.height);if(reflected.width!==p.width)reflected.width=p.width;if(reflected.height!==p.height)reflected.height=p.height;const rc=reflected.getContext('2d')!;rc.clearRect(0,0,p.width,p.height);rc.save();rc.transform(...this.strokeMirror.matrix);rc.drawImage(this.scratch,0,0);rc.restore();compositePaintStroke(pc,reflected,reflectedStroke(denseStroke,this.strokeMirror.matrix,this.strokeMirror.id));}}
       else if(this.selection.length)applyTransform(preview,this.selection,this.matrix());
      }
     }

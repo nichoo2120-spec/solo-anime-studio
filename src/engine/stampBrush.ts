@@ -123,11 +123,30 @@ function oilDabCoverage(load:number,spacing:number){
 }
 function depositLoad(s:Stroke,dab:StampDab){
  const load=dab.paintLoad??1,max=s.oilMaxLoad??1;
- if(s.impastoVersion===11||(s.impastoVersion??0)<8||max===0)return load;
+ if((s.impastoVersion??0)>=11||(s.impastoVersion??0)<8||max===0)return load;
  return load+Math.min(.10,max)*(1-load/max);
 }
 let pickupMask:HTMLCanvasElement|undefined;
-export function drawOilPickup(ctx:CanvasRenderingContext2D,base:HTMLCanvasElement,s:Stroke,g:ReturnType<typeof strokeGeometry>,box:RasterRegion,baseX=0,baseY=0){
+let flattenSurface:HTMLCanvasElement|undefined;
+function oilPickupDabs(s:Stroke,dabs:StampDab[],wet:number){
+ const transfer=(s.impastoVersion??0)>=11?.82+.17*wet:(s.impastoVersion??0)>=9?.68+.30*wet:.62+.36*wet;
+ return dabs.map(d=>({...d,level:d.level*oilDabCoverage((1-(d.paintLoad??1))*transfer,s.tipSpacing??.055)}));
+}
+export function flattenOilHeight(ctx:CanvasRenderingContext2D,s:Stroke,g:ReturnType<typeof strokeGeometry>,box:RasterRegion){
+ if(!box.width||!box.height||!s.stampTip||s.transform||s.perspective)return;
+ const {x,y,width,height}=box;
+ const dabs=oilPickupDabs(s,stampPlan(s,g).dabs,s.oilPickup??0);
+ if(!dabs.some(d=>d.level>0))return;
+ const canvas=pickupMask=fit(pickupMask,width,height),mask=canvas.getContext('2d')!;
+ mask.clearRect(0,0,width,height);
+ stamp(mask,dabs,s.stampTip,s.stampHardness??.7,s.stampTexture??0,x,y,undefined,undefined,s);
+ mask.globalCompositeOperation='source-in';
+ mask.fillStyle='#000';
+ mask.fillRect(0,0,width,height);
+ mask.globalCompositeOperation='source-over';
+ ctx.save();ctx.globalAlpha=s.opacity;ctx.globalCompositeOperation='source-atop';ctx.drawImage(canvas,x,y);ctx.restore();
+}
+export function drawOilPickup(ctx:CanvasRenderingContext2D,base:HTMLCanvasElement,s:Stroke,g:ReturnType<typeof strokeGeometry>,box:RasterRegion,baseX=0,baseY=0,flatten=false){
  if(!s.stampTip||!box.width||!box.height)return;
  const wet=s.oilPickup??.15;
  if(!wet)return;
@@ -135,15 +154,23 @@ export function drawOilPickup(ctx:CanvasRenderingContext2D,base:HTMLCanvasElemen
  const canvas=pickupMask=fit(pickupMask,width,height),mask=canvas.getContext('2d')!;
  if((s.impastoVersion??0)>=8&&!s.transform&&!s.perspective){
   const dabs=stampPlan(s,g).dabs;
-  const transfer=s.impastoVersion===11?.82+.17*wet:(s.impastoVersion??0)>=9?.68+.30*wet:.62+.36*wet;
-  const pickup=dabs.map(d=>({...d,level:d.level*oilDabCoverage((1-(d.paintLoad??1))*transfer,s.tipSpacing??.055)}));
+  const pickup=oilPickupDabs(s,dabs,wet);
   if(!pickup.some(d=>d.level>0))return;
   const tint=carriedOilPigment(base,s,dabs,box,baseX,baseY);
   if(!tint)return;
   mask.clearRect(0,0,width,height);
   stamp(mask,pickup,s.stampTip,s.stampHardness??.7,s.stampTexture??0,x,y,undefined,undefined,s);
+  if(flatten){
+   const surface=flattenSurface=fit(flattenSurface,width,height),local=surface.getContext('2d')!;
+   local.clearRect(0,0,width,height);
+   local.drawImage(base,baseX-x,baseY-y);
+   local.globalCompositeOperation='destination-in';
+   local.drawImage(canvas,0,0);
+   local.globalCompositeOperation='source-over';
+   ctx.save();ctx.globalCompositeOperation='source-atop';ctx.drawImage(surface,x,y);ctx.restore();
+  }
   mask.globalCompositeOperation='source-in';
-  if(s.impastoVersion===11)mask.drawImage(tint,-(x%4),-(y%4),tint.width*4,tint.height*4);
+  if((s.impastoVersion??0)>=11)mask.drawImage(tint,-(x%4),-(y%4),tint.width*4,tint.height*4);
   else mask.drawImage(tint,0,0);
   mask.globalCompositeOperation='source-over';
   ctx.drawImage(canvas,x,y);
@@ -234,7 +261,7 @@ export function stampChange(before:StampDab[],after:StampDab[]):RasterRegion|und
  if(!Number.isFinite(l))return undefined;const x=Math.floor(l),y=Math.floor(t);return {x,y,width:Math.ceil(r)-x,height:Math.ceil(b)-y};
 }
 const touches=(d:StampDab,box:RasterRegion)=>{const e=dabReach(d);return d.x+e>=box.x&&d.x-e<=box.x+box.width&&d.y+e>=box.y&&d.y-e<=box.y+box.height;};
-export function drawStampStroke(ctx:CanvasRenderingContext2D,s:Stroke,g:ReturnType<typeof strokeGeometry>,clip?:RasterRegion,given?:StampPlan,heightOnly=false,deposit=false):RasterRegion|undefined{
+export function drawStampStroke(ctx:CanvasRenderingContext2D,s:Stroke,g:ReturnType<typeof strokeGeometry>,clip?:RasterRegion,given?:StampPlan,heightOnly=false,deposit=false,unlit=false):RasterRegion|undefined{
  // Work in document space; the context's transform is applied when drawing.
  if(s.natureVersion===1){drawNatureStroke(ctx,s,g,clip);return clip;}
  const m=ctx.getTransform(),inv=m.inverse(),corners=[[0,0],[ctx.canvas.width,0],[0,ctx.canvas.height],[ctx.canvas.width,ctx.canvas.height]].map(([x,y])=>({x:inv.a*x+inv.c*y+inv.e,y:inv.b*x+inv.d*y+inv.f}));
@@ -257,7 +284,7 @@ export function drawStampStroke(ctx:CanvasRenderingContext2D,s:Stroke,g:ReturnTy
   ac.putImageData(ai,0,0);
  }
  if((s.stampTexture??0)>0)erodePaintingGrain(ac,s.stampTip,(s.stampTexture??0)*.6,box.x,box.y,box.width,box.height);
- if(!!s.impastoVersion)shadeImpasto(ac,s,dabs,box,heightOnly);
+ if(s.impastoVersion&&!unlit)shadeImpasto(ac,s,dabs,box,heightOnly);
  else{ac.globalCompositeOperation='source-in';ac.fillStyle=s.color;ac.fillRect(0,0,box.width,box.height);ac.globalCompositeOperation='source-over';}
  if(clip&&!!s.impastoVersion){ctx.save();ctx.beginPath();ctx.rect(clip.x,clip.y,clip.width,clip.height);ctx.clip();ctx.drawImage(A,box.x,box.y);ctx.restore();}
  else ctx.drawImage(A,box.x,box.y);

@@ -1,5 +1,5 @@
 import {isBrushBlendVersion} from '../core/brushBlend';
-import {drawStampStroke} from './stampBrush';
+import {drawStampStroke,flattenOilHeight} from './stampBrush';
 import {decodeBlendSample,hasBlendSample} from './brushBlend';
 import {resetPigmentMix} from './pigmentMix';
 import {cameraAt,cameraMatrix,layerDepth} from '../animation/sceneCamera';
@@ -34,22 +34,22 @@ export function paintVectorLayer(ctx:CanvasRenderingContext2D,layer:Layer){
  const c=vectorSurface??=makeCanvas(ctx.canvas.width,ctx.canvas.height);if(c.width!==ctx.canvas.width)c.width=ctx.canvas.width;if(c.height!==ctx.canvas.height)c.height=ctx.canvas.height;const vc=context(c);vc.resetTransform();vc.clearRect(0,0,c.width,c.height);vc.setTransform(ctx.getTransform());for(const op of layer.operations)if(op.kind==='vector')drawVector(vc,op);ctx.save();ctx.resetTransform();ctx.globalAlpha=layer.opacity;ctx.globalCompositeOperation=blendOperation(layer.blend);ctx.drawImage(c,0,0);ctx.restore();
 }
 export function polygonPath(ctx:CanvasRenderingContext2D,points:Point[]){ctx.beginPath();points.forEach((p,i)=>i?ctx.lineTo(p.x,p.y):ctx.moveTo(p.x,p.y));ctx.closePath();}
-export function drawStroke(ctx:CanvasRenderingContext2D,s:Stroke,phase:'live'|'final'='final',geometry?:ReturnType<typeof strokeGeometry>,heightOnly=false,deposit=false){
+export function drawStroke(ctx:CanvasRenderingContext2D,s:Stroke,phase:'live'|'final'='final',geometry?:ReturnType<typeof strokeGeometry>,heightOnly=false,deposit=false,unlit=false){
  if(phase==='final'&&s.nativeMixVersion===3&&s.dryBristleVersion===3)resetDryBristleV3MixModel(s);
- if(s.rasterTransformVersion===1&&s.transform&&!preservesFlowContour(s)){const c=reflectedSurface??=makeCanvas(ctx.canvas.width,ctx.canvas.height);if(c.width!==ctx.canvas.width)c.width=ctx.canvas.width;if(c.height!==ctx.canvas.height)c.height=ctx.canvas.height;const cc=c.getContext('2d')!;cc.clearRect(0,0,c.width,c.height);drawStroke(cc,{...s,id:s.rasterSourceId??s.id,transform:undefined,rasterTransformVersion:undefined},phase,geometry,heightOnly,deposit);ctx.save();ctx.transform(...s.transform);ctx.drawImage(c,0,0);ctx.restore();return;}
+ if(s.rasterTransformVersion===1&&s.transform&&!preservesFlowContour(s)){const c=reflectedSurface??=makeCanvas(ctx.canvas.width,ctx.canvas.height);if(c.width!==ctx.canvas.width)c.width=ctx.canvas.width;if(c.height!==ctx.canvas.height)c.height=ctx.canvas.height;const cc=c.getContext('2d')!;cc.clearRect(0,0,c.width,c.height);drawStroke(cc,{...s,id:s.rasterSourceId??s.id,transform:undefined,rasterTransformVersion:undefined},phase,geometry,heightOnly,deposit,unlit);ctx.save();ctx.transform(...s.transform);ctx.drawImage(c,0,0);ctx.restore();return;}
  if(s.perspective){
   if(drawProjectiveFlowInk(ctx,s,geometry??finalGeometry(s),Math.hypot(ctx.getTransform().a,ctx.getTransform().b)))return;
   const warped=projectiveInkGeometry(s,geometry??finalGeometry(s));
-  drawStroke(ctx,{...s,id:s.rasterSourceId??s.id,perspective:undefined,transform:undefined,points:warped.points},phase,warped,heightOnly,deposit);return;
+  drawStroke(ctx,{...s,id:s.rasterSourceId??s.id,perspective:undefined,transform:undefined,points:warped.points},phase,warped,heightOnly,deposit,unlit);return;
  }
  // v0.5.241 Tip shape / Dual Brush strokes use the stamp engine only.
  if((s.brushBlendVersion??0)<10&&s.watercolorBlendVersion===1&&s.bbWetness!==0&&s.pressure&&!s.transform){
   // Lift the light end of the response while keeping each authored pressure channel.
   s={...s,response:Math.max(.1,(s.response??1)*.45)};
  }
- if(s.stampVersion===1){drawStampStroke(ctx,s,geometry??finalGeometry(s),undefined,undefined,heightOnly,deposit);return;
+ if(s.stampVersion===1){drawStampStroke(ctx,s,geometry??finalGeometry(s),undefined,undefined,heightOnly,deposit,unlit);return;
  }
- if(s.transform){ctx.save();ctx.transform(...s.transform);drawStroke(ctx,{...s,transform:undefined},phase,geometry,heightOnly,deposit);ctx.restore();return;}
+ if(s.transform){ctx.save();ctx.transform(...s.transform);drawStroke(ctx,{...s,transform:undefined},phase,geometry,heightOnly,deposit,unlit);ctx.restore();return;}
  if((s.dryBristleVersion===1||s.dryBristleVersion===2||s.dryBristleVersion===3)){drawModernStroke(ctx,s,phase,geometry);return;}
  if(s.engineVersion===2||s.engineVersion===3||s.engineVersion===4||s.engineVersion===5||s.engineVersion===6||s.engineVersion===7||s.engineVersion===8||s.engineVersion===9||s.engineVersion===10){drawModernStroke(ctx,s,phase,geometry);return;}
  ctx.save();ctx.fillStyle=s.color;ctx.strokeStyle=s.color;ctx.lineCap='round';ctx.lineJoin='round';
@@ -66,6 +66,13 @@ export function applyTransform(canvas:HTMLCanvasElement,polygon:Point[],matrix:M
  ctx.save();ctx.transform(...matrix);ctx.drawImage(selection,0,0);ctx.restore();
 }
 export class LayerRenderer {
+ private pigmentRenderer?:LayerRenderer;
+ getOilPigment(layer:Layer,p:Project){
+  if(!layer.operations.some(op=>op.kind==='stroke'&&op.impastoVersion&&!op.brushBlendVersion))return;
+  const renderer=this.pigmentRenderer??=new LayerRenderer(false,true);
+  renderer.bitmaps=new Map(this.bitmaps);
+  return renderer.get(layer,p);
+ }
  private readonly heightPlanes=new WeakMap<Layer['operations'],HTMLCanvasElement>();
  /** Layer height is reconstructed from versioned stroke deposits in saved
   * operation order. The separate plane never enters the ordinary color cache. */
@@ -80,6 +87,10 @@ export class LayerRenderer {
     if(op.worldStroke&&!this.strokeMeetsPage(op,p))continue;
     mask.clearRect(0,0,p.width,p.height);
     const oil=!!op.impastoVersion&&!op.brushBlendVersion;
+    if(oil&&op.impastoVersion===12&&op.pressure&&op.oilPressureLoad!==false&&op.oilPickup){
+     const geometry=finalGeometry(op);
+     flattenOilHeight(ctx,op,geometry,strokeRasterBounds(op,p.width,p.height,geometry));
+    }
     drawStroke(mask,op,'final',undefined,oil);
     ctx.save();ctx.globalAlpha=op.opacity;
     ctx.globalCompositeOperation=oil?'source-over':'destination-out';
@@ -165,7 +176,7 @@ export class LayerRenderer {
  private undoHits=0;private redoHits=0;private replayed=0;
  cacheStats(){return {checkpoints:this.checkpoints.length,checkpointBytes:this.checkpointBytes,patches:this.deltas.length,patchBytes:this.deltaBytes,strokeBytes:this.strokeBytes,totalBytes:this.checkpointBytes+this.deltaBytes+this.strokeBytes,budget:this.checkpointBudget,layers:this.caches.size,undoHits:this.undoHits,redoHits:this.redoHits,replayedOperations:this.replayed};}
  private trim(){while(this.checkpointBytes+this.deltaBytes+this.strokeBytes>this.checkpointBudget||this.deltas.length>160){if(this.checkpoints.length&&this.checkpointBytes+this.deltaBytes+this.strokeBytes>this.checkpointBudget){const old=this.checkpoints.shift()!;this.checkpointBytes-=old.bytes;old.canvas.width=0;old.canvas.height=0;}else if(this.strokeRasters.size&&this.deltas.length<=160)this.dropStroke();else{const old=this.deltas.shift()!;if(this.deltaLookup.get(old.operation)===old)this.deltaLookup.delete(old.operation);this.deltaBytes-=old.bytes;old.patch.clear();}}}
- constructor(private readonly captureHistory=true){}
+ constructor(private readonly captureHistory=true,private readonly pigmentOnly=false){}
  private remember(layer:Layer,canvas:HTMLCanvasElement,count:number,force=false){if(!this.captureHistory)return;const bytes=canvas.width*canvas.height*4;const interval=bytes>=4*1024*1024?24:8;if(!count||!force&&count%interval||bytes>this.checkpointBudget||this.checkpoints.some(c=>c.id===layer.id&&c.operations.length===count&&c.operations.every((o,i)=>o===layer.operations[i])))return;const copy=makeCanvas(canvas.width,canvas.height);context(copy).drawImage(canvas,0,0);this.checkpoints.push({id:layer.id,operations:layer.operations.slice(0,count),canvas:copy,bytes});this.checkpointBytes+=bytes;this.trim();}
  private beforeOperation(layer:Layer,canvas:HTMLCanvasElement,index:number){if(!this.captureHistory)return;const op=layer.operations[index];const previous=this.deltaLookup.get(op);if(previous&&previous.id===layer.id&&previous.width===canvas.width&&previous.height===canvas.height&&previous.index===index&&this.samePatchPrefix(previous,layer.operations))return;let rect={x:0,y:0,width:canvas.width,height:canvas.height};
   if(op.kind==='stroke'&&op.natureVersion===1)rect=strokeRasterBounds(op,canvas.width,canvas.height);
@@ -197,7 +208,7 @@ export class LayerRenderer {
    this.bitmaps.set(o.png,image);
   }));
  }
- clear(){for(const entry of this.prefixSnapshots)entry.canvas.width=entry.canvas.height=0;this.prefixSnapshots=[];this.prefixSnapshotBytes=0;for(const entry of this.outsideLayers.values())entry.tiles.dispose();this.outsideLayers.clear();this.pendingLayer=undefined;this.cancelFinal();this.finalWorker?.terminate();this.finalWorker=undefined;for(const c of this.caches.values())c.canvas.width=c.canvas.height=0;this.caches.clear();while(this.celRasters.length){const {canvas}=this.releaseCelRaster(this.celRasters.length-1);canvas.width=canvas.height=0;}if(this.scratch)this.scratch.width=this.scratch.height=0;this.scratch=undefined;for(const image of this.decodedBitmaps)image.close();this.decodedBitmaps.clear();this.bitmaps.clear();while(this.strokeRasters.size)this.dropStroke();for(const c of this.checkpoints){c.canvas.width=0;c.canvas.height=0;}for(const d of this.deltas)d.patch.clear();this.checkpoints=[];this.checkpointBytes=0;this.deltas=[];this.deltaLookup.clear();this.deltaBytes=0;}
+ clear(){this.pigmentRenderer?.clear();this.pigmentRenderer=undefined;for(const entry of this.prefixSnapshots)entry.canvas.width=entry.canvas.height=0;this.prefixSnapshots=[];this.prefixSnapshotBytes=0;for(const entry of this.outsideLayers.values())entry.tiles.dispose();this.outsideLayers.clear();this.pendingLayer=undefined;this.cancelFinal();this.finalWorker?.terminate();this.finalWorker=undefined;for(const c of this.caches.values())c.canvas.width=c.canvas.height=0;this.caches.clear();while(this.celRasters.length){const {canvas}=this.releaseCelRaster(this.celRasters.length-1);canvas.width=canvas.height=0;}if(this.scratch)this.scratch.width=this.scratch.height=0;this.scratch=undefined;for(const image of this.decodedBitmaps)image.close();this.decodedBitmaps.clear();this.bitmaps.clear();while(this.strokeRasters.size)this.dropStroke();for(const c of this.checkpoints){c.canvas.width=0;c.canvas.height=0;}for(const d of this.deltas)d.patch.clear();this.checkpoints=[];this.checkpointBytes=0;this.deltas=[];this.deltaLookup.clear();this.deltaBytes=0;}
  private cancelFinal(){const job=this.pendingFinal;if(job){clearTimeout(job.timer);job.preview.clear();this.pendingFinal=undefined;job.resolve();this.displayRevision++;}}
  private failedFinal(){const request=this.pendingFinal?.request;this.cancelFinal();this.finalWorker?.terminate();this.finalWorker=undefined;request?.();}
  /** A temporary renderer serves only on-screen drawing. Canonical get(), PNG
@@ -242,7 +253,7 @@ export class LayerRenderer {
   const origin=previous?'inPreviousStage':'inShot';
   const next=layer.operations.findIndex(op=>!op[origin]);
   const end=next<0?layer.operations.length:next;
-  const renderer=new LayerRenderer(false);
+  const renderer=new LayerRenderer(false,this.pigmentOnly);
   renderer.bitmaps=this.bitmaps;
   const frame=previous?shotFrame(project):undefined;
   const originalLayer={...layer,operations:artworkAtOrigin(layer.operations.slice(0,end),bounds,origin)};
@@ -319,7 +330,10 @@ export class LayerRenderer {
   const canvas=cached&&cached.canvas.width===p.width&&cached.canvas.height===p.height?cached.canvas:makeCanvas(p.width,p.height),ctx=context(canvas),capture=incremental||!cached&&layer.operations.length===1;let scratch:HTMLCanvasElement|undefined,start=incremental&&cached?cached.layer.operations.length:0;
   if(!incremental){const checkpoint=this.checkpoints.filter(c=>c.id===layer.id&&c.canvas.width===p.width&&c.canvas.height===p.height&&c.operations.length<=layer.operations.length&&c.operations.every((o,i)=>o===layer.operations[i])).sort((a,b)=>b.operations.length-a.operations.length)[0];ctx.clearRect(0,0,p.width,p.height);if(checkpoint){ctx.drawImage(checkpoint.canvas,0,0);start=checkpoint.operations.length;this.checkpoints.splice(this.checkpoints.indexOf(checkpoint),1);this.checkpoints.push(checkpoint);}}
   if(!incremental&&!start)start=this.paintOriginalBounds(ctx,layer,p);
-  try{for(let i=start;i<layer.operations.length;i++){const op=layer.operations[i];if(op.kind==='stroke'&&op.nativeMixVersion===3)resetPigmentMix(canvas,true);if(capture)this.beforeOperation(layer,canvas,i);else this.replayed++;if(op.kind==='stroke'&&op.worldStroke&&!this.strokeMeetsPage(op,p)){/* Stroke is outside the original page. */}else if(op.kind==='stroke'){const ready=this.strokeRasters.get(op),natureRegion=op.natureVersion===1&&!op.brushBlendVersion?strokeRasterBounds(op,p.width,p.height):undefined;let source:HTMLCanvasElement,sourceX=0,sourceY=0;if(ready&&ready.width===p.width&&ready.height===p.height){source=ready.canvas as HTMLCanvasElement;sourceX=ready.x;sourceY=ready.y;this.strokeRasters.delete(op);this.strokeRasters.set(op,ready);}else{scratch??=this.scratch??=makeCanvas(p.width,p.height);if(scratch.width!==p.width)scratch.width=p.width;if(scratch.height!==p.height)scratch.height=p.height;const sc=context(scratch);if(natureRegion)sc.clearRect(natureRegion.x,natureRegion.y,natureRegion.width,natureRegion.height);else sc.clearRect(0,0,p.width,p.height);if(op.silkBlendVersion!==1&&op.silkBlendVersion!==2)drawStroke(sc,op,'final',undefined,false,!op.brushBlendVersion);source=scratch;}compositePaintStroke(ctx,source,op,sourceX,sourceY,natureRegion);}else if(op.kind==='fill'){const image=this.bitmaps.get(op.png);if(image){ctx.save();ctx.globalCompositeOperation=op.under?'destination-over':'source-over';const origin=bitmapOrigin(p,op);ctx.drawImage(image,origin?.x??0,origin?.y??0);ctx.restore();}}else if(op.kind==='image'){const image=this.bitmaps.get(op.png);if(image)ctx.drawImage(image,op.x,op.y,op.width,op.height);}else if(op.kind==='clear'){ctx.save();ctx.globalCompositeOperation='destination-out';polygonPath(ctx,op.polygon);ctx.fill();ctx.restore();}else if(op.kind==='vector')drawVector(ctx,op);else applyTransform(canvas,op.polygon,op.matrix);if(capture){this.afterOperation(layer,canvas,i);this.remember(layer,canvas,i+1);}}
+  try{for(let i=start;i<layer.operations.length;i++){const op=layer.operations[i];if(op.kind==='stroke'&&op.nativeMixVersion===3)resetPigmentMix(canvas,true);if(capture)this.beforeOperation(layer,canvas,i);else this.replayed++;if(op.kind==='stroke'&&op.worldStroke&&!this.strokeMeetsPage(op,p)){/* Stroke is outside the original page. */}else if(op.kind==='stroke'){const ready=this.strokeRasters.get(op),natureRegion=op.natureVersion===1&&!op.brushBlendVersion?strokeRasterBounds(op,p.width,p.height):undefined;let source:HTMLCanvasElement,sourceX=0,sourceY=0;if(ready&&ready.width===p.width&&ready.height===p.height){source=ready.canvas as HTMLCanvasElement;sourceX=ready.x;sourceY=ready.y;this.strokeRasters.delete(op);this.strokeRasters.set(op,ready);}else{scratch??=this.scratch??=makeCanvas(p.width,p.height);if(scratch.width!==p.width)scratch.width=p.width;if(scratch.height!==p.height)scratch.height=p.height;const sc=context(scratch);if(natureRegion)sc.clearRect(natureRegion.x,natureRegion.y,natureRegion.width,natureRegion.height);else sc.clearRect(0,0,p.width,p.height);if(op.silkBlendVersion!==1&&op.silkBlendVersion!==2)drawStroke(sc,op,'final',undefined,false,!op.brushBlendVersion,this.pigmentOnly&&!op.brushBlendVersion);source=scratch;}
+    const unlit=op.impastoVersion===12&&op.pressure===true&&op.oilPressureLoad!==false&&!!op.oilPickup&&!op.brushBlendVersion&&!this.pigmentOnly
+     ?this.getOilPigment({...layer,operations:layer.operations.slice(0,i)},p):undefined;
+    compositePaintStroke(ctx,source,op,sourceX,sourceY,natureRegion,undefined,unlit);}else if(op.kind==='fill'){const image=this.bitmaps.get(op.png);if(image){ctx.save();ctx.globalCompositeOperation=op.under?'destination-over':'source-over';const origin=bitmapOrigin(p,op);ctx.drawImage(image,origin?.x??0,origin?.y??0);ctx.restore();}}else if(op.kind==='image'){const image=this.bitmaps.get(op.png);if(image)ctx.drawImage(image,op.x,op.y,op.width,op.height);}else if(op.kind==='clear'){ctx.save();ctx.globalCompositeOperation='destination-out';polygonPath(ctx,op.polygon);ctx.fill();ctx.restore();}else if(op.kind==='vector')drawVector(ctx,op);else applyTransform(canvas,op.polygon,op.matrix);if(capture){this.afterOperation(layer,canvas,i);this.remember(layer,canvas,i+1);}}
   }finally{resetPigmentMix(canvas);}
   if(!cached&&layer.operations.length>=(p.width*p.height*4>=4*1024*1024?24:8))this.remember(layer,canvas,layer.operations.length,true);
   this.caches.set(layer.id,{layer,canvas,frame});return canvas;

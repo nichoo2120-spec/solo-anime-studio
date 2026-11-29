@@ -24,8 +24,9 @@ export function oilContact(s: ImpastoControls, pressure: number, heightOnly = fa
   const softness = s.oilSoftness ?? .2, strength = s.oilBristles ?? .75;
   const dry = 1 - Math.round(clamp(pressure) * 8) / 8;
   const irregular = (s.impastoVersion ?? 0) >= 9;
-  const silhouette = (s.impastoVersion ?? 0) >= 10 ? oilSilhouette(tip) : undefined;
-  const key = [tip, softness, strength, dry, heightOnly, irregular, !!silhouette].join(':');
+  const flat = s.impastoVersion === 12 && tip === 'bristle';
+  const silhouette = (s.impastoVersion ?? 0) >= 10 ? oilSilhouette(tip,flat) : undefined;
+  const key = [tip, softness, strength, dry, heightOnly, irregular, !!silhouette, flat].join(':');
   const hit = cache.get(key);
   if (hit) return hit;
   const size = 128;
