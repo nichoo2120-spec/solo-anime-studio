@@ -9,7 +9,7 @@ test('oil pickup carries the same pigment under either light angle and reduces t
   const {brushStrokeMetadata} = await load('/src/core/paintTips.ts');
   const {LayerRenderer} = await load('/src/engine/renderer.ts');
   const settings = stockPresets.find((p: {id: string}) => p.id === 'oil-bristle').settings;
-  const paint = {...brushStrokeMetadata(settings, true), size: 84, color: '#83b628', opacity: 1,
+  const paint = {...brushStrokeMetadata(settings, true), impastoVersion: 12, size: 84, color: '#83b628', opacity: 1,
    kind: 'stroke', tool: 'brush', pressure: true, pressureWidth: true, response: 1};
   function render(oilLight: number) {
    const p = newProject('Oil pigment and height', 340, 220);

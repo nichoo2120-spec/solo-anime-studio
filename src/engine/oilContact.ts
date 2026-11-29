@@ -24,9 +24,10 @@ export function oilContact(s: ImpastoControls, pressure: number, heightOnly = fa
   const softness = s.oilSoftness ?? .2, strength = s.oilBristles ?? .75;
   const dry = 1 - Math.round(clamp(pressure) * 8) / 8;
   const irregular = (s.impastoVersion ?? 0) >= 9;
-  const flat = s.impastoVersion === 12 && tip === 'bristle';
+  const flat = (s.impastoVersion ?? 0) >= 12 && tip === 'bristle';
   const silhouette = (s.impastoVersion ?? 0) >= 10 ? oilSilhouette(tip,flat) : undefined;
-  const key = [tip, softness, strength, dry, heightOnly, irregular, !!silhouette, flat].join(':');
+  const softEdge = s.impastoVersion === 13;
+  const key = [tip, softness, strength, dry, heightOnly, irregular, !!silhouette, flat, softEdge].join(':');
   const hit = cache.get(key);
   if (hit) return hit;
   const size = 128;
@@ -60,7 +61,7 @@ export function oilContact(s: ImpastoControls, pressure: number, heightOnly = fa
         const body = profile.crown * (.76 + .24 * (1 - bodyRadius));
         gray = Math.round(255 * clamp(ease(edge / .22) * (body - strength * profile.ridge * (1 - groove))));
       } else {
-        const coverage = ease(edge / (.025 + softness * .09 + dry * .07));
+        const coverage = ease(edge / ((softEdge ? .055 : .025) + softness * .09 + dry * .07));
         const gap = irregular ? ease((radius - .48) / .47) * dry * strength * (1 - groove) ** 3 : 0;
         alpha = Math.round(255 * coverage * (1 - gap));
       }
@@ -89,7 +90,8 @@ export function sweepOilHeight(ctx: CanvasRenderingContext2D, s: ImpastoControls
     // On straight runs the raised centre of adjacent dabs already overlaps.
     // Retain the endpoints, turns and width changes at the full input resolution.
     if (previous && dab !== dabs[dabs.length - 1]) {
-      const step = ((s.impastoVersion ?? 0) >= 10 ? .09 : .18) * Math.min(Math.abs(dab.rx), Math.abs(dab.ry));
+      const spacing=s.impastoVersion===13?.06:(s.impastoVersion??0)>=10?.09:.18;
+      const step = spacing * Math.min(Math.abs(dab.rx), Math.abs(dab.ry));
       if ((dab.x - previous.x) ** 2 + (dab.y - previous.y) ** 2 < step * step &&
           Math.abs(dab.angle - previous.angle) < .025 && Math.abs(dab.rx - previous.rx) < .35 &&
           Math.abs(dab.ry - previous.ry) < .35) continue;

@@ -25,6 +25,10 @@ import {widthResponse,opacityResponse} from './pressureChannels';
 import type {RasterRegion} from './liveRaster';
 
 const clamp=(v:number)=>v<0?0:v>1?1:v;
+function stampSpacing(s:Stroke) {
+ const spacing=s.tipSpacing??.1;
+ return Math.max(.02,Math.min(.5,s.impastoVersion===13&&s.pressure?spacing*.73:spacing));
+}
 const idSeed=(id:string)=>{let h=2166136261;for(let i=0;i<id.length;i++)h=Math.imul(h^id.charCodeAt(i),16777619);return (h>>>0)%100003;};
 type Canvasish=HTMLCanvasElement;
 const make=(w:number,h:number):Canvasish=>{const c=document.createElement('canvas');c.width=w;c.height=h;return c;};
@@ -55,7 +59,7 @@ function tiltAt(raw:Point[],cum:number[],f:number){
 export function stampDabs(s:Stroke,samples:PaintSamples):StampDab[]{
  const out:StampDab[]=[];if(!samples.points.length)return out;
  const raw=s.points,cum:number[]=[0];for(let i=1;i<raw.length;i++)cum.push(cum[i-1]+Math.hypot(raw[i].x-raw[i-1].x,raw[i].y-raw[i-1].y));
- const spacing=Math.max(.02,Math.min(.5,s.tipSpacing??.1)),sx=(s.tsScaleX??1)*(s.tsFlipX?-1:1),sy=(s.tsScaleY??1)*(s.tsRoundness??1)*(s.tsFlipY?-1:1),base=(s.tsAngle??0)*Math.PI/180;
+ const spacing=stampSpacing(s),sx=(s.tsScaleX??1)*(s.tsFlipX?-1:1),sy=(s.tsScaleY??1)*(s.tsRoundness??1)*(s.tsFlipY?-1:1),base=(s.tsAngle??0)*Math.PI/180;
  const tailSpan=Math.min(samples.total*.38,s.size*(s.oilTip==='flat'?.48:.58));
  const tailPressure=samples.points.at(-1)?.p??1;
  const loadByPressure=oilUsesPressureLoad(s);
@@ -127,19 +131,74 @@ function depositLoad(s:Stroke,dab:StampDab){
  return load+Math.min(.10,max)*(1-load/max);
 }
 let pickupMask:HTMLCanvasElement|undefined;
+let proportionalMask:HTMLCanvasElement|undefined;
 let flattenSurface:HTMLCanvasElement|undefined;
+function oilPickupContext(s:Stroke,width:number,height:number){
+ if(s.impastoVersion===13){
+  proportionalMask=fit(proportionalMask,width,height);
+  return proportionalMask.getContext('2d',{willReadFrequently:true})!;
+ }
+ pickupMask=fit(pickupMask,width,height);
+ return pickupMask.getContext('2d')!;
+}
 function oilPickupDabs(s:Stroke,dabs:StampDab[],wet:number){
+ if(s.impastoVersion===13)return dabs.map(d=>({...d,
+  level:d.level*clamp(((d.pressure??1)**2)*Math.sqrt(wet/.15))*(1-(d.paintLoad??1))}));
  const transfer=(s.impastoVersion??0)>=11?.82+.17*wet:(s.impastoVersion??0)>=9?.68+.30*wet:.62+.36*wet;
  return dabs.map(d=>({...d,level:d.level*oilDabCoverage((1-(d.paintLoad??1))*transfer,s.tipSpacing??.055)}));
+}
+const liftNibs=new WeakMap<HTMLCanvasElement,Map<number,HTMLCanvasElement>>();
+function drawOilPickupMask(mask:CanvasRenderingContext2D,s:Stroke,dabs:StampDab[],x:number,y:number){
+ const {width,height}=mask.canvas;
+ if(s.impastoVersion!==13){
+  mask.clearRect(0,0,width,height);
+  stamp(mask,dabs,s.stampTip!,s.stampHardness??.7,s.stampTexture??0,x,y,undefined,undefined,s);
+  return;
+ }
+ // The source loses a fraction once per pass. An opaque grayscale max mask
+ // prevents overlapping dabs from each subtracting that same fraction.
+ mask.fillStyle='#000';
+ mask.fillRect(0,0,width,height);
+ mask.globalCompositeOperation='lighten';
+ for(const d of dabs){
+  if(d.level<=0)continue;
+  const nib=oilNib(s,d.pressure);
+  const level=Math.round(d.level*64);
+  if(!level)continue;
+  let levels=liftNibs.get(nib);
+  if(!levels){levels=new Map();liftNibs.set(nib,levels);}
+  let grayscale=levels.get(level);
+  if(!grayscale){
+   grayscale=make(nib.width,nib.height);
+   const ctx=grayscale.getContext('2d')!;
+   ctx.fillStyle='#000';
+   ctx.fillRect(0,0,grayscale.width,grayscale.height);
+   ctx.globalAlpha=level/64;
+   ctx.drawImage(nib,0,0);
+   if(levels.size>=12)levels.delete(levels.keys().next().value!);
+   levels.set(level,grayscale);
+  }
+  const cos=Math.cos(d.angle),sin=Math.sin(d.angle);
+  mask.setTransform(cos*d.rx,sin*d.rx,-sin*d.ry,cos*d.ry,d.x-x,d.y-y);
+  mask.drawImage(grayscale,-1,-1,2,2);
+ }
+ mask.resetTransform();
+ mask.globalAlpha=1;
+ mask.globalCompositeOperation='source-over';
+ const pixels=mask.getImageData(0,0,width,height);
+ for(let i=0;i<pixels.data.length;i+=4){
+  pixels.data[i+3]=pixels.data[i];
+  pixels.data[i]=pixels.data[i+1]=pixels.data[i+2]=255;
+ }
+ mask.putImageData(pixels,0,0);
 }
 export function flattenOilHeight(ctx:CanvasRenderingContext2D,s:Stroke,g:ReturnType<typeof strokeGeometry>,box:RasterRegion){
  if(!box.width||!box.height||!s.stampTip||s.transform||s.perspective)return;
  const {x,y,width,height}=box;
  const dabs=oilPickupDabs(s,stampPlan(s,g).dabs,s.oilPickup??0);
  if(!dabs.some(d=>d.level>0))return;
- const canvas=pickupMask=fit(pickupMask,width,height),mask=canvas.getContext('2d')!;
- mask.clearRect(0,0,width,height);
- stamp(mask,dabs,s.stampTip,s.stampHardness??.7,s.stampTexture??0,x,y,undefined,undefined,s);
+ const mask=oilPickupContext(s,width,height),canvas=mask.canvas;
+ drawOilPickupMask(mask,s,dabs,x,y);
  mask.globalCompositeOperation='source-in';
  mask.fillStyle='#000';
  mask.fillRect(0,0,width,height);
@@ -151,15 +210,14 @@ export function drawOilPickup(ctx:CanvasRenderingContext2D,base:HTMLCanvasElemen
  const wet=s.oilPickup??.15;
  if(!wet)return;
  const {x,y,width,height}=box;
- const canvas=pickupMask=fit(pickupMask,width,height),mask=canvas.getContext('2d')!;
+ const mask=oilPickupContext(s,width,height),canvas=mask.canvas;
  if((s.impastoVersion??0)>=8&&!s.transform&&!s.perspective){
   const dabs=stampPlan(s,g).dabs;
   const pickup=oilPickupDabs(s,dabs,wet);
   if(!pickup.some(d=>d.level>0))return;
   const tint=carriedOilPigment(base,s,dabs,box,baseX,baseY);
   if(!tint)return;
-  mask.clearRect(0,0,width,height);
-  stamp(mask,pickup,s.stampTip,s.stampHardness??.7,s.stampTexture??0,x,y,undefined,undefined,s);
+  drawOilPickupMask(mask,s,pickup,x,y);
   if(flatten){
    const surface=flattenSurface=fit(flattenSurface,width,height),local=surface.getContext('2d')!;
    local.clearRect(0,0,width,height);
@@ -274,7 +332,7 @@ export function drawStampStroke(ctx:CanvasRenderingContext2D,s:Stroke,g:ReturnTy
  if(!box.width||!box.height||!s.stampTip)return undefined;
  const plan=prepared??stampPlan(s,g),dabs=clip&&!s.impastoVersion?plan.dabs.filter(d=>touches(d,box)):plan.dabs,dual=clip&&!s.impastoVersion?plan.dual.filter(d=>touches(d,box)):plan.dual;
  const A=surfaceA=fit(surfaceA,box.width,box.height),ac=A.getContext('2d',{willReadFrequently:!!s.dbTip})!;ac.clearRect(0,0,box.width,box.height);
- stamp(ac,(deposit||heightOnly)&&oilUsesPressureLoad(s)?dabs.map(d=>({...d,level:d.level*oilDabCoverage(depositLoad(s,d),s.tipSpacing??.055)})):dabs,s.stampTip,s.stampHardness??.7,s.stampTexture??0,box.x,box.y,undefined,undefined,s.impastoVersion?s:undefined);
+ stamp(ac,(deposit||heightOnly)&&oilUsesPressureLoad(s)?dabs.map(d=>({...d,level:d.level*oilDabCoverage(depositLoad(s,d),s.impastoVersion===13?stampSpacing(s):s.tipSpacing??.055)})):dabs,s.stampTip,s.stampHardness??.7,s.stampTexture??0,box.x,box.y,undefined,undefined,s.impastoVersion?s:undefined);
  if(s.dbTip){
   const B=surfaceB=fit(surfaceB,box.width,box.height),bc=B.getContext('2d',{willReadFrequently:true})!;bc.clearRect(0,0,box.width,box.height);
   stamp(bc,dual,s.dbTip,s.dbHardness??.7,s.dbTexture??0,box.x,box.y,s.dbNatureTip,s.dbBitmap);

@@ -17,7 +17,7 @@ test('light pressure moves loaded oil and firmer pressure reloads the brush', as
      canvas.fillStyle = '#237b42'; canvas.fillRect(0, 0, 135, 180);
      canvas.fillStyle = '#b62730'; canvas.fillRect(135, 0, 275, 180);
     }
-    const stroke = {...brushStrokeMetadata(p.settings, true), id: 'loaded-oil', kind: 'stroke', tool: 'brush',
+    const stroke = {...brushStrokeMetadata(p.settings, true), impastoVersion: 11, id: 'loaded-oil', kind: 'stroke', tool: 'brush',
      size: 85, color: '#2446dd', opacity: p.settings.opacity, pressure: true, pressureWidth: true, response: 1,
      points: [70, 95, 125, 160, 195, 260, 295, 335].map((x, i) => ({x, y: 90, p: sequence[i]}))};
     drawStroke(source, stroke, 'final', undefined, false, true);

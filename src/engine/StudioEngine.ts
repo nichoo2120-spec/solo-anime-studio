@@ -325,7 +325,7 @@ export class StudioEngine {
   return {x,y,width:Math.max(a.x+a.width,b.x+b.width)-x,height:Math.max(a.y+a.height,b.y+b.height)-y};
  }
  private oilPigmentFor(stroke:Stroke,layer:Layer,p:Project){
-  if(stroke.impastoVersion===12&&stroke.pressure&&stroke.oilPressureLoad!==false&&stroke.oilPickup&&!stroke.brushBlendVersion)
+  if((stroke.impastoVersion??0)>=12&&stroke.pressure&&stroke.oilPressureLoad!==false&&stroke.oilPickup&&!stroke.brushBlendVersion)
    return this.renderer.getOilPigment(layer,p);
  }
  private paintPreviewRegion(ctx:CanvasRenderingContext2D,base:HTMLCanvasElement,stroke:Stroke,region:RasterRegion,pigment?:HTMLCanvasElement){
