@@ -24,7 +24,7 @@ export function oilContact(s: ImpastoControls, pressure: number, heightOnly = fa
   const softness = s.oilSoftness ?? .2, strength = s.oilBristles ?? .75;
   const dry = 1 - Math.round(clamp(pressure) * 8) / 8;
   const irregular = (s.impastoVersion ?? 0) >= 9;
-  const silhouette = s.impastoVersion === 10 ? oilSilhouette(tip) : undefined;
+  const silhouette = (s.impastoVersion ?? 0) >= 10 ? oilSilhouette(tip) : undefined;
   const key = [tip, softness, strength, dry, heightOnly, irregular, !!silhouette].join(':');
   const hit = cache.get(key);
   if (hit) return hit;
@@ -88,7 +88,7 @@ export function sweepOilHeight(ctx: CanvasRenderingContext2D, s: ImpastoControls
     // On straight runs the raised centre of adjacent dabs already overlaps.
     // Retain the endpoints, turns and width changes at the full input resolution.
     if (previous && dab !== dabs[dabs.length - 1]) {
-      const step = (s.impastoVersion === 10 ? .09 : .18) * Math.min(Math.abs(dab.rx), Math.abs(dab.ry));
+      const step = ((s.impastoVersion ?? 0) >= 10 ? .09 : .18) * Math.min(Math.abs(dab.rx), Math.abs(dab.ry));
       if ((dab.x - previous.x) ** 2 + (dab.y - previous.y) ** 2 < step * step &&
           Math.abs(dab.angle - previous.angle) < .025 && Math.abs(dab.rx - previous.rx) < .35 &&
           Math.abs(dab.ry - previous.ry) < .35) continue;

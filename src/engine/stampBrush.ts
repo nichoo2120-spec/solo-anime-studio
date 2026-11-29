@@ -123,7 +123,7 @@ function oilDabCoverage(load:number,spacing:number){
 }
 function depositLoad(s:Stroke,dab:StampDab){
  const load=dab.paintLoad??1,max=s.oilMaxLoad??1;
- if((s.impastoVersion??0)<8||max===0)return load;
+ if(s.impastoVersion===11||(s.impastoVersion??0)<8||max===0)return load;
  return load+Math.min(.10,max)*(1-load/max);
 }
 let pickupMask:HTMLCanvasElement|undefined;
@@ -135,7 +135,7 @@ export function drawOilPickup(ctx:CanvasRenderingContext2D,base:HTMLCanvasElemen
  const canvas=pickupMask=fit(pickupMask,width,height),mask=canvas.getContext('2d')!;
  if((s.impastoVersion??0)>=8&&!s.transform&&!s.perspective){
   const dabs=stampPlan(s,g).dabs;
-  const transfer=(s.impastoVersion??0)>=9?.68+.30*wet:.62+.36*wet;
+  const transfer=s.impastoVersion===11?.82+.17*wet:(s.impastoVersion??0)>=9?.68+.30*wet:.62+.36*wet;
   const pickup=dabs.map(d=>({...d,level:d.level*oilDabCoverage((1-(d.paintLoad??1))*transfer,s.tipSpacing??.055)}));
   if(!pickup.some(d=>d.level>0))return;
   const tint=carriedOilPigment(base,s,dabs,box,baseX,baseY);
@@ -143,7 +143,8 @@ export function drawOilPickup(ctx:CanvasRenderingContext2D,base:HTMLCanvasElemen
   mask.clearRect(0,0,width,height);
   stamp(mask,pickup,s.stampTip,s.stampHardness??.7,s.stampTexture??0,x,y,undefined,undefined,s);
   mask.globalCompositeOperation='source-in';
-  mask.drawImage(tint,0,0);
+  if(s.impastoVersion===11)mask.drawImage(tint,-(x%4),-(y%4),tint.width*4,tint.height*4);
+  else mask.drawImage(tint,0,0);
   mask.globalCompositeOperation='source-over';
   ctx.drawImage(canvas,x,y);
   return;
@@ -205,7 +206,7 @@ export function stampBounds(s:Stroke,width:number,height:number,g:ReturnType<typ
 }
 /** Actual oil nib extents, including the three-pixel lighting stencil. */
 function oilDabBounds(s:Stroke,dabs:StampDab[],width:number,height:number):RasterRegion{
- const flat=s.oilTip==='bristle'||s.oilTip==='flat'||s.impastoVersion===10&&s.pressure||(s.impastoVersion??0)>=6&&s.pressure&&s.oilTip!=='filbert',pad=5;
+ const flat=s.oilTip==='bristle'||s.oilTip==='flat'||(s.impastoVersion??0)>=10&&s.pressure||(s.impastoVersion??0)>=6&&s.pressure&&s.oilTip!=='filbert',pad=5;
  let left=Infinity,top=Infinity,right=-Infinity,bottom=-Infinity;
  for(const d of dabs){
   const cos=Math.cos(d.angle),sin=Math.sin(d.angle),x1=d.rx*cos,x2=d.ry*sin,y1=d.rx*sin,y2=d.ry*cos;

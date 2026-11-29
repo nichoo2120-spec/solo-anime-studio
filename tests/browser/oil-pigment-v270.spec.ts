@@ -18,7 +18,7 @@ test('a light oil pen leaves a faint mark on blank paper and carries green acros
      canvas.fillStyle = '#23a835'; canvas.fillRect(0, 0, 130, 160);
      canvas.fillStyle = '#cc241e'; canvas.fillRect(130, 0, 170, 160);
     }
-    const stroke = {...brushStrokeMetadata(p.settings, true), id: 'material-test', kind: 'stroke', tool: 'brush',
+    const stroke = {...brushStrokeMetadata(p.settings, true), impastoVersion: 10, id: 'material-test', kind: 'stroke', tool: 'brush',
      pressure: true, pressureWidth: true, size: 85, color: '#193de7', opacity: p.settings.opacity,
      response: 1, oilPickup: pickup ?? p.settings.oilPickup,
      points: [60, 105, 160, 200, 245].map(x => ({x, y: 80, p: mapPenPressure(pressure)}))};
