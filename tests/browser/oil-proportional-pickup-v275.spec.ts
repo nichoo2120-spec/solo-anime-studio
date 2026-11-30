@@ -11,7 +11,7 @@ test('overlapping brush dabs remove only the pressure fraction of a ridge per pa
   const {oilNib} = await load('/src/engine/impasto.ts');
   const box = {x: 0, y: 0, width: 280, height: 150};
   return stockPresets.filter((p: {category: string}) => p.category === 'Oil / Impasto').map((p: any) => {
-   const brush = {...brushStrokeMetadata(p.settings, true), size: 100, pressure: true, pressureWidth: true,
+   const brush = {...brushStrokeMetadata(p.settings, true), impastoVersion: 13, size: 100, pressure: true, pressureWidth: true,
     response: 1, opacity: 1, oilPickup: .15, color: '#83b628', id: 'lift', kind: 'stroke', tool: 'brush'};
    function rest(fraction: number, spacing: number) {
     const height = Object.assign(document.createElement('canvas'), {width: 280, height: 150}).getContext('2d')!;

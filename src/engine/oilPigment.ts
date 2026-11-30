@@ -6,6 +6,81 @@ let sampleCanvas: HTMLCanvasElement | undefined;
 let tintCanvas: HTMLCanvasElement | undefined;
 const clamp = (value: number, limit: number) => Math.max(0, Math.min(limit - 1, Math.floor(value)));
 
+type PigmentLane = {r: number; g: number; b: number; amount: number; x: number; y: number; width: number};
+
+function laneColor(lane: PigmentLane, step: number) {
+ const alpha = step > .01
+  ? 1 - (1 - lane.amount * .97) ** Math.min(1, 1.3 * step / lane.width)
+  : lane.amount;
+ return `rgba(${Math.round(lane.r)},${Math.round(lane.g)},${Math.round(lane.b)},${alpha})`;
+}
+
+/** Each group of bristles carries the pigment directly behind that group. */
+function combOilPigment(ctx: CanvasRenderingContext2D, s: Stroke, dabs: StampDab[],
+                        pixels: Uint8ClampedArray, sw: number, sh: number,
+                        left: number, top: number, scale: number, box: RasterRegion) {
+ const lanes: (PigmentLane | undefined)[] = Array(5).fill(undefined);
+ const last = dabs.at(-1);
+ const fresh = parseInt(s.color.slice(1), 16);
+ const wet = s.oilPickup ?? .15;
+ const carry = Math.max(4, s.size * (.33 + wet * 1.5));
+ let previous: StampDab | undefined;
+ for (const dab of dabs) {
+  const distance = previous ? Math.hypot(dab.x - previous.x, dab.y - previous.y) : 0;
+  if (previous && dab !== last && distance < scale &&
+      Math.abs((dab.paintLoad ?? 0) - (previous.paintLoad ?? 0)) < .04 &&
+      Math.abs((dab.heading ?? 0) - (previous.heading ?? 0)) < .12) continue;
+  const heading = dab.heading ?? 0, dx = Math.cos(heading), dy = Math.sin(heading);
+  const relative = dab.angle - heading;
+  const across = Math.hypot(dab.rx * Math.sin(relative), dab.ry * Math.cos(relative));
+  const reach = Math.max(1, across * .28);
+  const width = Math.max(scale, across * .58);
+  const retained = Math.exp(-distance / carry);
+  const reload = Math.min(1, (dab.paintLoad ?? 0) * dab.level);
+  for (let j = 0; j < lanes.length; j++) {
+   const old = lanes[j], offset = (j - 2) * across * .43;
+   const x = dab.x - dy * offset, y = dab.y + dx * offset;
+   const sx = clamp((x - dx * reach - left) / scale, sw);
+   const sy = clamp((y - dy * reach - top) / scale, sh);
+   const i = (sy * sw + sx) * 4;
+   const held = (old?.amount ?? 0) * retained * (1 - reload);
+   const picked = pixels[i + 3] / 255 * (old?.amount ? 1 - retained : 1) * (1 - reload);
+   const total = held + picked + reload;
+   const amount = total > .005 ? total : 0;
+   const r = amount ? ((old?.r ?? 0) * held + pixels[i] * picked + (fresh >> 16 & 255) * reload) / total : 0;
+   const g = amount ? ((old?.g ?? 0) * held + pixels[i + 1] * picked + (fresh >> 8 & 255) * reload) / total : 0;
+   const b = amount ? ((old?.b ?? 0) * held + pixels[i + 2] * picked + (fresh & 255) * reload) / total : 0;
+   const lane = {r, g, b, amount, x: x - box.x, y: y - box.y, width};
+   lanes[j] = lane;
+   if (!amount && !old?.amount) continue;
+   const step = old ? Math.hypot(lane.x - old.x, lane.y - old.y) : 0;
+   if (!old || step <= .01) {
+    if (!old || distance > .01) {
+     ctx.fillStyle = laneColor(lane, 0);
+     ctx.beginPath();
+     ctx.arc(lane.x, lane.y, lane.width / 2, 0, Math.PI * 2);
+     ctx.fill();
+    }
+    continue;
+   }
+   const start = laneColor(old, step), end = laneColor(lane, step);
+   if (start === end) ctx.strokeStyle = end;
+   else {
+    const gradient = ctx.createLinearGradient(old.x, old.y, lane.x, lane.y);
+    gradient.addColorStop(0, start);
+    gradient.addColorStop(1, end);
+    ctx.strokeStyle = gradient;
+   }
+   ctx.lineWidth = (old.width + lane.width) / 2;
+   ctx.beginPath();
+   ctx.moveTo(old.x, old.y);
+   ctx.lineTo(lane.x, lane.y);
+   ctx.stroke();
+  }
+  previous = dab;
+ }
+}
+
 export function carriedOilPigment(base: HTMLCanvasElement, s: Stroke, dabs: StampDab[],
                                   box: RasterRegion, baseX: number, baseY: number) {
  const sample = sampleCanvas ??= document.createElement('canvas');
@@ -36,6 +111,11 @@ export function carriedOilPigment(base: HTMLCanvasElement, s: Stroke, dabs: Stam
  ctx.clearRect(0, 0, tintWidth, tintHeight);
  if (loadsFreshPaint) ctx.setTransform(1 / scale, 0, 0, 1 / scale, offsetX / scale, offsetY / scale);
  ctx.lineCap = 'round';
+ if (s.impastoVersion === 14) {
+  combOilPigment(ctx, s, dabs, pixels, sw, sh, left, top, scale, box);
+  ctx.resetTransform();
+  return tint;
+ }
  const reach = Math.max(2, s.size * .25);
  const carry = Math.max(4, s.size * (((s.impastoVersion ?? 0) >= 9 ? .33 : .18) + (s.oilPickup ?? .15) * 1.5));
  const fresh = parseInt(s.color.slice(1), 16);
