@@ -1,6 +1,6 @@
 import {expect,test} from '@playwright/test';
 
-for(const wet of [false,true])test(`all five oil brushes keep the displayed 50 px stroke and raw cursor position at release ${wet?'over two colors':'on blank paper'}`,async({page})=>{
+for(const wet of [false,true,'oil'])test(`all five oil brushes keep the displayed 50 px stroke and raw cursor position at release ${wet==='oil'?'over raised oil':wet?'over two colors':'on blank paper'}`,async({page})=>{
  await page.goto('/');
  const results=await page.evaluate(async wet=>{
   const load=(path:string)=>import(path);
@@ -8,6 +8,7 @@ for(const wet of [false,true])test(`all five oil brushes keep the displayed 50 p
   const {DocumentStore}=await load('/src/core/history.ts');
   const {StudioEngine}=await load('/src/engine/StudioEngine.ts');
   const {stockPresets}=await load('/src/core/brushes.ts');
+  const {brushStrokeMetadata}=await load('/src/core/paintTips.ts');
   const canvas=document.createElement('canvas');
   canvas.style.cssText='position:fixed;left:0;top:0;width:640px;height:480px';
   document.body.append(canvas);
@@ -17,6 +18,12 @@ for(const wet of [false,true])test(`all five oil brushes keep the displayed 50 p
    {id:'green',kind:'stroke',tool:'brush',color:'#23a835',size:165,opacity:1,pressure:false,response:1,points:[{x:200,y:120,p:1},{x:200,y:320,p:1}]},
    {id:'red',kind:'stroke',tool:'brush',color:'#cc241e',size:165,opacity:1,pressure:false,response:1,points:[{x:355,y:120,p:1},{x:355,y:320,p:1}]},
   ];
+  if(wet==='oil'){
+   const material=brushStrokeMetadata(stockPresets.find((p:any)=>p.id==='oil-bristle').settings,true);
+   activeLayer(project).operations=activeLayer(project).operations.map((op:any)=>({
+    ...op,...material,impastoVersion:14,pressure:true,pressureWidth:true,
+   }));
+  }
   const store=new DocumentStore(project),engine=new StudioEngine(canvas,store,()=>{});
   engine.setView({x:0,y:0,zoom:1,rotation:0});
   const info=engine as any;

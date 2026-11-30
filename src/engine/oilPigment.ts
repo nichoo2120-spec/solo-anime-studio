@@ -111,7 +111,7 @@ export function carriedOilPigment(base: HTMLCanvasElement, s: Stroke, dabs: Stam
  ctx.clearRect(0, 0, tintWidth, tintHeight);
  if (loadsFreshPaint) ctx.setTransform(1 / scale, 0, 0, 1 / scale, offsetX / scale, offsetY / scale);
  ctx.lineCap = 'round';
- if (s.impastoVersion === 14) {
+ if ((s.impastoVersion ?? 0) >= 14) {
   combOilPigment(ctx, s, dabs, pixels, sw, sh, left, top, scale, box);
   ctx.resetTransform();
   return tint;

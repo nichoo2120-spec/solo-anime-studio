@@ -13,7 +13,7 @@ test('light pressure combs existing pigment and firm pressure deposits fresh pai
   const read = (canvas: HTMLCanvasElement, x: number, y: number) =>
    [...canvas.getContext('2d')!.getImageData(x, y, 1, 1).data];
   return stockPresets.filter((p: {category: string}) => p.category === 'Oil / Impasto').map((p: any) => {
-   const brush = {...brushStrokeMetadata(p.settings, true), kind: 'stroke', tool: 'brush',
+   const brush = {...brushStrokeMetadata(p.settings, true), impastoVersion: 14, kind: 'stroke', tool: 'brush',
     opacity: 1, size: 100, pressure: true, pressureWidth: true, response: 1};
    const source = {...brush, id: 'ridge', color: '#83b628', points: [{x: 100, y: 55, p: 1}, {x: 100, y: 180, p: 1}]};
    const pull = {...brush, id: 'pull', color: '#2047da', points: [

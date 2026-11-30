@@ -1,5 +1,6 @@
 import {oilNib,shadeImpasto} from './impasto';
 import {carriedOilPigment} from './oilPigment';
+import {dragOilRelief} from './oilReliefTransport';
 import {oilBristleSpread,oilPaintLoad,oilUsesPressureLoad,oilWidthPressure} from '../core/impasto';
 import {secondaryBitmapTip} from './bitmapTips';
 import type {BitmapMask} from '../core/bitmapBrush';
@@ -192,8 +193,23 @@ function drawOilPickupMask(mask:CanvasRenderingContext2D,s:Stroke,dabs:StampDab[
  }
  mask.putImageData(pixels,0,0);
 }
+export function transportOilHeight(s:Stroke,g:ReturnType<typeof strokeGeometry>,box:RasterRegion,
+ height:HTMLCanvasElement,pigment?:HTMLCanvasElement,target?:CanvasRenderingContext2D,unlit=false){
+ if(!box.width||!box.height||!s.stampTip||s.transform||s.perspective||g.points.length<2)return false;
+ const plan=stampPlan(s,g),dabs=oilPickupDabs(s,plan.dabs,s.oilPickup??0);
+ if(!dabs.some(d=>d.level>=1/64))return false;
+ const tight=oilDabBounds(s,dabs.filter(d=>d.level>=1/64),height.width,height.height);
+ const x=Math.max(box.x,tight.x),y=Math.max(box.y,tight.y);
+ const width=Math.min(box.x+box.width,tight.x+tight.width)-x;
+ const rows=Math.min(box.y+box.height,tight.y+tight.height)-y;
+ if(width<=0||rows<=0)return false;
+ const mask=oilPickupContext(s,width,rows);
+ drawOilPickupMask(mask,s,dabs,x,y);
+ return dragOilRelief(s,{x,y,width,height:rows},dabs,mask,height,pigment,target,unlit);
+}
 export function flattenOilHeight(ctx:CanvasRenderingContext2D,s:Stroke,g:ReturnType<typeof strokeGeometry>,box:RasterRegion){
  if(!box.width||!box.height||!s.stampTip||s.transform||s.perspective)return;
+ if(s.impastoVersion===15){transportOilHeight(s,g,box,ctx.canvas);return;}
  const {x,y,width,height}=box;
  const dabs=oilPickupDabs(s,stampPlan(s,g).dabs,s.oilPickup??0);
  if(!dabs.some(d=>d.level>0))return;

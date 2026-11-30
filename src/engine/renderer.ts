@@ -74,15 +74,23 @@ export class LayerRenderer {
   return renderer.get(layer,p);
  }
  private readonly heightPlanes=new WeakMap<Layer['operations'],HTMLCanvasElement>();
+ private readonly latestHeight=new WeakMap<Layer['operations'][number],
+  {operations:Layer['operations'];canvas:HTMLCanvasElement}>();
  /** Layer height is reconstructed from versioned stroke deposits in saved
   * operation order. The separate plane never enters the ordinary color cache. */
  getImpastoHeight(layer:Layer,p:Project){
   const old=this.heightPlanes.get(layer.operations);
   if(old&&old.width===p.width&&old.height===p.height)return old;
   if(!layer.operations.some(op=>op.kind==='stroke'&&!!op.impastoVersion))return;
-  const plane=makeCanvas(p.width,p.height),ctx=plane.getContext('2d')!;
+  const plane=makeCanvas(p.width,p.height),ctx=plane.getContext('2d',{willReadFrequently:true})!;
+  const first=layer.operations[0],previous=this.latestHeight.get(first);
+  const prefix=previous&&previous.canvas.width===p.width&&previous.canvas.height===p.height&&
+   previous.operations.length<=layer.operations.length&&previous.operations.every((op,i)=>op===layer.operations[i])
+   ?previous.operations.length:0;
+  if(prefix&&previous)ctx.drawImage(previous.canvas,0,0);
   const scratch=makeCanvas(p.width,p.height),mask=scratch.getContext('2d')!;
-  for(const op of layer.operations){
+  for(let i=prefix;i<layer.operations.length;i++){
+   const op=layer.operations[i];
    if(op.kind==='stroke'){
     if(op.worldStroke&&!this.strokeMeetsPage(op,p))continue;
     mask.clearRect(0,0,p.width,p.height);
@@ -108,6 +116,7 @@ export class LayerRenderer {
    }
   }
   this.heightPlanes.set(layer.operations,plane);
+  this.latestHeight.set(first,{operations:layer.operations,canvas:plane});
   return plane;
  }
  private strokeMeetsPage(stroke:Stroke,p:Project){
@@ -331,9 +340,11 @@ export class LayerRenderer {
   if(!incremental){const checkpoint=this.checkpoints.filter(c=>c.id===layer.id&&c.canvas.width===p.width&&c.canvas.height===p.height&&c.operations.length<=layer.operations.length&&c.operations.every((o,i)=>o===layer.operations[i])).sort((a,b)=>b.operations.length-a.operations.length)[0];ctx.clearRect(0,0,p.width,p.height);if(checkpoint){ctx.drawImage(checkpoint.canvas,0,0);start=checkpoint.operations.length;this.checkpoints.splice(this.checkpoints.indexOf(checkpoint),1);this.checkpoints.push(checkpoint);}}
   if(!incremental&&!start)start=this.paintOriginalBounds(ctx,layer,p);
   try{for(let i=start;i<layer.operations.length;i++){const op=layer.operations[i];if(op.kind==='stroke'&&op.nativeMixVersion===3)resetPigmentMix(canvas,true);if(capture)this.beforeOperation(layer,canvas,i);else this.replayed++;if(op.kind==='stroke'&&op.worldStroke&&!this.strokeMeetsPage(op,p)){/* Stroke is outside the original page. */}else if(op.kind==='stroke'){const ready=this.strokeRasters.get(op),natureRegion=op.natureVersion===1&&!op.brushBlendVersion?strokeRasterBounds(op,p.width,p.height):undefined;let source:HTMLCanvasElement,sourceX=0,sourceY=0;if(ready&&ready.width===p.width&&ready.height===p.height){source=ready.canvas as HTMLCanvasElement;sourceX=ready.x;sourceY=ready.y;this.strokeRasters.delete(op);this.strokeRasters.set(op,ready);}else{scratch??=this.scratch??=makeCanvas(p.width,p.height);if(scratch.width!==p.width)scratch.width=p.width;if(scratch.height!==p.height)scratch.height=p.height;const sc=context(scratch);if(natureRegion)sc.clearRect(natureRegion.x,natureRegion.y,natureRegion.width,natureRegion.height);else sc.clearRect(0,0,p.width,p.height);if(op.silkBlendVersion!==1&&op.silkBlendVersion!==2)drawStroke(sc,op,'final',undefined,false,!op.brushBlendVersion,this.pigmentOnly&&!op.brushBlendVersion);source=scratch;}
-    const unlit=(op.impastoVersion??0)>=12&&op.pressure===true&&op.oilPressureLoad!==false&&!!op.oilPickup&&!op.brushBlendVersion&&!this.pigmentOnly
-     ?this.getOilPigment({...layer,operations:layer.operations.slice(0,i)},p):undefined;
-    compositePaintStroke(ctx,source,op,sourceX,sourceY,natureRegion,undefined,unlit);}else if(op.kind==='fill'){const image=this.bitmaps.get(op.png);if(image){ctx.save();ctx.globalCompositeOperation=op.under?'destination-over':'source-over';const origin=bitmapOrigin(p,op);ctx.drawImage(image,origin?.x??0,origin?.y??0);ctx.restore();}}else if(op.kind==='image'){const image=this.bitmaps.get(op.png);if(image)ctx.drawImage(image,op.x,op.y,op.width,op.height);}else if(op.kind==='clear'){ctx.save();ctx.globalCompositeOperation='destination-out';polygonPath(ctx,op.polygon);ctx.fill();ctx.restore();}else if(op.kind==='vector')drawVector(ctx,op);else applyTransform(canvas,op.polygon,op.matrix);if(capture){this.afterOperation(layer,canvas,i);this.remember(layer,canvas,i+1);}}
+    const picksOil=(op.impastoVersion??0)>=12&&op.pressure===true&&op.oilPressureLoad!==false&&!!op.oilPickup&&!op.brushBlendVersion;
+    const prior=picksOil&&(!this.pigmentOnly||op.impastoVersion===15)?{...layer,operations:layer.operations.slice(0,i)}:undefined;
+    const unlit=prior&&!this.pigmentOnly?this.getOilPigment(prior,p):undefined;
+    const height=prior&&op.impastoVersion===15?this.getImpastoHeight(prior,p):undefined;
+    compositePaintStroke(ctx,source,op,sourceX,sourceY,natureRegion,undefined,unlit,height,this.pigmentOnly);}else if(op.kind==='fill'){const image=this.bitmaps.get(op.png);if(image){ctx.save();ctx.globalCompositeOperation=op.under?'destination-over':'source-over';const origin=bitmapOrigin(p,op);ctx.drawImage(image,origin?.x??0,origin?.y??0);ctx.restore();}}else if(op.kind==='image'){const image=this.bitmaps.get(op.png);if(image)ctx.drawImage(image,op.x,op.y,op.width,op.height);}else if(op.kind==='clear'){ctx.save();ctx.globalCompositeOperation='destination-out';polygonPath(ctx,op.polygon);ctx.fill();ctx.restore();}else if(op.kind==='vector')drawVector(ctx,op);else applyTransform(canvas,op.polygon,op.matrix);if(capture){this.afterOperation(layer,canvas,i);this.remember(layer,canvas,i+1);}}
   }finally{resetPigmentMix(canvas);}
   if(!cached&&layer.operations.length>=(p.width*p.height*4>=4*1024*1024?24:8))this.remember(layer,canvas,layer.operations.length,true);
   this.caches.set(layer.id,{layer,canvas,frame});return canvas;
