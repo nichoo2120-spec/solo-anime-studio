@@ -43,10 +43,10 @@ export function compositePaintStroke(ctx:CanvasRenderingContext2D,source:HTMLCan
  if(oilUsesPressureLoad(s)){
   const geometry=finalGeometry(s),box=region??strokeRasterBounds(s,ctx.canvas.width,ctx.canvas.height,geometry);
   ctx.save();ctx.globalAlpha=s.opacity;ctx.globalCompositeOperation='source-over';
-  const transported=s.impastoVersion===15&&oilHeight&&
+  const transported=(s.impastoVersion??0)>=15&&oilHeight&&
    transportOilHeight(s,geometry,box,oilHeight,unlitOil??blendBase??ctx.canvas,ctx,pigmentOnly);
   if(transported){ /* The transported material is already composited. */ }
-  else if(unlitOil)drawOilPickup(ctx,unlitOil,s,geometry,box,0,0,s.impastoVersion!==15);
+  else if(unlitOil)drawOilPickup(ctx,unlitOil,s,geometry,box,0,0,(s.impastoVersion??0)<15);
   else if(blendBase)drawOilPickup(ctx,blendBase,s,geometry,box);
   else if((s.oilPickup??0)>0&&box.width&&box.height){
    const sample=oilPickupSurface??=document.createElement('canvas');

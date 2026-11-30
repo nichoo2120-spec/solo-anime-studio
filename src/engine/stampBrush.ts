@@ -209,7 +209,7 @@ export function transportOilHeight(s:Stroke,g:ReturnType<typeof strokeGeometry>,
 }
 export function flattenOilHeight(ctx:CanvasRenderingContext2D,s:Stroke,g:ReturnType<typeof strokeGeometry>,box:RasterRegion){
  if(!box.width||!box.height||!s.stampTip||s.transform||s.perspective)return;
- if(s.impastoVersion===15){transportOilHeight(s,g,box,ctx.canvas);return;}
+ if((s.impastoVersion??0)>=15){transportOilHeight(s,g,box,ctx.canvas);return;}
  const {x,y,width,height}=box;
  const dabs=oilPickupDabs(s,stampPlan(s,g).dabs,s.oilPickup??0);
  if(!dabs.some(d=>d.level>0))return;

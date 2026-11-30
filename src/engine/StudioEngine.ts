@@ -326,7 +326,7 @@ export class StudioEngine {
  }
  private oilMaterialFor(stroke:Stroke,layer:Layer,p:Project):[HTMLCanvasElement?,HTMLCanvasElement?]{
   if((stroke.impastoVersion??0)>=12&&stroke.pressure&&stroke.oilPressureLoad!==false&&stroke.oilPickup&&!stroke.brushBlendVersion)
-   return [this.renderer.getOilPigment(layer,p),stroke.impastoVersion===15?this.renderer.getImpastoHeight(layer,p):undefined];
+   return [this.renderer.getOilPigment(layer,p),(stroke.impastoVersion??0)>=15?this.renderer.getImpastoHeight(layer,p):undefined];
   return [];
  }
  private paintPreviewRegion(ctx:CanvasRenderingContext2D,base:HTMLCanvasElement,stroke:Stroke,region:RasterRegion,pigment?:HTMLCanvasElement,relief?:HTMLCanvasElement){

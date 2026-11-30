@@ -27,7 +27,8 @@ export function oilContact(s: ImpastoControls, pressure: number, heightOnly = fa
   const flat = (s.impastoVersion ?? 0) >= 12 && tip === 'bristle';
   const silhouette = (s.impastoVersion ?? 0) >= 10 ? oilSilhouette(tip,flat) : undefined;
   const softEdge = (s.impastoVersion ?? 0) >= 13;
-  const key = [tip, softness, strength, dry, heightOnly, irregular, !!silhouette, flat, softEdge].join(':');
+  const raisedLip = s.impastoVersion === 16 && heightOnly;
+  const key = [tip, softness, strength, dry, heightOnly, irregular, !!silhouette, flat, softEdge, raisedLip].join(':');
   const hit = cache.get(key);
   if (hit) return hit;
   const size = 128;
@@ -58,8 +59,10 @@ export function oilContact(s: ImpastoControls, pressure: number, heightOnly = fa
       let gray = 255, alpha = 255;
       if (heightOnly) {
         const bodyRadius = silhouette ? Math.min(1, radius * radius) : radius * radius;
-        const body = profile.crown * (.76 + .24 * (1 - bodyRadius));
-        gray = Math.round(255 * clamp(ease(edge / .22) * (body - strength * profile.ridge * (1 - groove))));
+        const rimWidth = tip === 'bristle' ? .095 : .14;
+        const rim = raisedLip ? .45 * ease(1 - Math.abs(Math.abs(u) - .79 - .028*Math.sin(9*u)) / rimWidth) : 0;
+        const body = profile.crown * (.76 + .24 * (1 - bodyRadius)) + rim;
+        gray = Math.round(255 * clamp(ease(edge / (raisedLip ? .16 : .22)) * (body - strength * profile.ridge * (1 - groove))));
       } else {
         const coverage = ease(edge / ((softEdge ? .055 : .025) + softness * .09 + dry * .07));
         const gap = irregular ? ease((radius - .48) / .47) * dry * strength * (1 - groove) ** 3 : 0;

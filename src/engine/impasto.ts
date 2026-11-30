@@ -217,7 +217,7 @@ function cpuLight(source:HTMLCanvasElement,rgb:number[],light:Light){
 
 export function shadeImpasto(mask:CanvasRenderingContext2D,s:Stroke,dabs:StampDab[],box:RasterRegion,heightOnly=false){
  const c=bristleHeight(s,dabs,box),angle=(s.oilLight??-135)*Math.PI/180;
- const sculpted=(s.impastoVersion??0)>=4,gain=(s.impastoVersion??0)>=6&&s.pressure?1.18:sculpted?1.72:s.impastoVersion===3?1.44:1;
+ const sculpted=(s.impastoVersion??0)>=4,gain=s.impastoVersion===16&&s.pressure?1.9:(s.impastoVersion??0)>=6&&s.pressure?1.18:sculpted?1.72:s.impastoVersion===3?1.44:1;
  const light={x:Math.cos(angle)*gain,y:Math.sin(angle)*gain,weave:s.oilCanvas?1:0,jitter:(s.impastoVersion??0)>=2?s.oilJitter??.065:0,offsetX:box.x,offsetY:box.y,sculpted};
  const color=parseInt(s.color.slice(1),16),rgb=[color>>16&255,color>>8&255,color&255];
  const colorLayer=heightOnly?c:typeof window!=='undefined'?gpuLight(c,rgb,light)??cpuLight(c,rgb,light):cpuLight(c,rgb,light);

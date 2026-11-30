@@ -13,7 +13,7 @@ test('a light oil pass relocates existing relief and pigment without laying fres
   const draw = (canvas:HTMLCanvasElement)=>canvas.getContext('2d')!.getImageData(0,0,width,height).data;
   const thick=stockPresets.find((p:any)=>p.id==='oil-bristle');
   return stockPresets.filter((p:any)=>p.category==='Oil / Impasto').map((p:any)=>{
-   const brush={...brushStrokeMetadata(p.settings,true),kind:'stroke',tool:'brush',
+   const brush={...brushStrokeMetadata(p.settings,true),impastoVersion:15,kind:'stroke',tool:'brush',
     size:86,response:1,pressure:true,pressureWidth:true,opacity:1};
    const ridge={...brush,...brushStrokeMetadata(thick.settings,true),impastoVersion:14,id:'ridge',color:'#83b628',
     points:[{x:90,y:45,p:1},{x:90,y:175,p:1}]};

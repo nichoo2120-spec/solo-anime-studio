@@ -21,7 +21,7 @@ test('each pen tip leaves a crowned end and its own continuous bristle relief', 
         const mid = Array.from({length: 59}, (_, i) => sample(140, 46 + i));
         const drift = mid.map((value, i) => Math.abs(value - sample(175, 46 + i)));
         const cap = Array.from({length: 55}, (_, i) => sample(240 + i, 75));
-        return {version: material.impastoVersion, peak: Math.max(...mid),
+        return {tip:material.oilTip,version: material.impastoVersion, peak: Math.max(...mid),
           relief: Math.max(...mid) - Math.min(...mid), drift: Math.max(...drift),
           capSteps: new Set(cap.filter(v => v > 0)).size, profile: mid.join(',')};
       });
@@ -29,7 +29,7 @@ test('each pen tip leaves a crowned end and its own continuous bristle relief', 
   expect(brushes).toHaveLength(5);
   expect(new Set(brushes.map(b => b.profile)).size).toBe(5);
   for (const brush of brushes) {
-    expect(brush.version).toBe(15);
+    expect(brush.version).toBe(brush.tip==='bristle'||brush.tip==='flat'?16:15);
     expect(brush.relief).toBeGreaterThan(2);
     expect(brush.drift).toBeLessThanOrEqual(3);
     expect(brush.capSteps).toBeGreaterThan(4);
