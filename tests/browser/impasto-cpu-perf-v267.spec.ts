@@ -5,7 +5,7 @@ test('records oil frame and release timings for all presets at three sizes',asyn
  await page.goto('/');
  const rows=await page.evaluate(async()=>{
   const load=(p:string)=>import(p);
-  const {stockPresets}=await load('/src/core/brushes.ts');
+  const {savedOilPresets:stockPresets}=await load('/tests/fixtures/saved-oil-presets.ts');
   const {newProject}=await load('/src/core/model.ts');
   const {DocumentStore}=await load('/src/core/history.ts');
   const {StudioEngine}=await load('/src/engine/StudioEngine.ts');

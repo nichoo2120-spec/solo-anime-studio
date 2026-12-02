@@ -4,7 +4,7 @@ test('oil paint keeps a raised body without bristle detail and relights without 
  await page.goto('/');
  const result=await page.evaluate(async()=>{
   const load=(path:string)=>import(path);
-  const {stockPresets}=await load('/src/core/brushes.ts');
+  const {savedOilPresets:stockPresets}=await load('/tests/fixtures/saved-oil-presets.ts');
   const {brushStrokeMetadata}=await load('/src/core/paintTips.ts');
   const {drawStroke}=await load('/src/engine/renderer.ts');
   const {finalGeometry}=await load('/src/engine/geometryCache.ts');

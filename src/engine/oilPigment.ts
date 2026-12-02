@@ -15,6 +15,26 @@ function laneColor(lane: PigmentLane, step: number) {
  return `rgba(${Math.round(lane.r)},${Math.round(lane.g)},${Math.round(lane.b)},${alpha})`;
 }
 
+/** Sample between pickup cells without mixing transparent black into the paint. */
+function samplePigment(pixels:Uint8ClampedArray,w:number,h:number,x:number,y:number,
+                       out:{r:number;g:number;b:number;coverage:number}) {
+ const left=Math.floor(x),top=Math.floor(y),fx=x-left,fy=y-top;
+ out.r=out.g=out.b=out.coverage=0;
+ for(let oy=0;oy<2;oy++) for(let ox=0;ox<2;ox++) {
+  const i=(clamp(top+oy,h)*w+clamp(left+ox,w))*4;
+  const weight=pixels[i+3]/255*(ox?fx:1-fx)*(oy?fy:1-fy);
+  out.r+=pixels[i]*weight;
+  out.g+=pixels[i+1]*weight;
+  out.b+=pixels[i+2]*weight;
+  out.coverage+=weight;
+ }
+ if(out.coverage){
+  out.r/=out.coverage;
+  out.g/=out.coverage;
+  out.b/=out.coverage;
+ }
+}
+
 /** Each group of bristles carries the pigment directly behind that group. */
 function combOilPigment(ctx: CanvasRenderingContext2D, s: Stroke, dabs: StampDab[],
                         pixels: Uint8ClampedArray, sw: number, sh: number,
@@ -24,6 +44,8 @@ function combOilPigment(ctx: CanvasRenderingContext2D, s: Stroke, dabs: StampDab
  const fresh = parseInt(s.color.slice(1), 16);
  const wet = s.oilPickup ?? .15;
  const carry = Math.max(4, s.size * (.33 + wet * 1.5));
+ const smooth=(s.impastoVersion??0)>=17;
+ const sample={r:0,g:0,b:0,coverage:0};
  let previous: StampDab | undefined;
  for (const dab of dabs) {
   const distance = previous ? Math.hypot(dab.x - previous.x, dab.y - previous.y) : 0;
@@ -40,16 +62,19 @@ function combOilPigment(ctx: CanvasRenderingContext2D, s: Stroke, dabs: StampDab
   for (let j = 0; j < lanes.length; j++) {
    const old = lanes[j], offset = (j - 2) * across * .43;
    const x = dab.x - dy * offset, y = dab.y + dx * offset;
-   const sx = clamp((x - dx * reach - left) / scale, sw);
-   const sy = clamp((y - dy * reach - top) / scale, sh);
-   const i = (sy * sw + sx) * 4;
+   const sampleX=(x-dx*reach-left)/scale,sampleY=(y-dy*reach-top)/scale;
+   const i=(clamp(sampleY,sh)*sw+clamp(sampleX,sw))*4;
+   if(smooth) samplePigment(pixels,sw,sh,sampleX-.5,sampleY-.5,sample);
+   else {
+    sample.r=pixels[i]; sample.g=pixels[i+1]; sample.b=pixels[i+2]; sample.coverage=pixels[i+3]/255;
+   }
    const held = (old?.amount ?? 0) * retained * (1 - reload);
-   const picked = pixels[i + 3] / 255 * (old?.amount ? 1 - retained : 1) * (1 - reload);
+   const picked = sample.coverage * (old?.amount ? 1 - retained : 1) * (1 - reload);
    const total = held + picked + reload;
    const amount = total > .005 ? total : 0;
-   const r = amount ? ((old?.r ?? 0) * held + pixels[i] * picked + (fresh >> 16 & 255) * reload) / total : 0;
-   const g = amount ? ((old?.g ?? 0) * held + pixels[i + 1] * picked + (fresh >> 8 & 255) * reload) / total : 0;
-   const b = amount ? ((old?.b ?? 0) * held + pixels[i + 2] * picked + (fresh & 255) * reload) / total : 0;
+   const r = amount ? ((old?.r ?? 0) * held + sample.r * picked + (fresh >> 16 & 255) * reload) / total : 0;
+   const g = amount ? ((old?.g ?? 0) * held + sample.g * picked + (fresh >> 8 & 255) * reload) / total : 0;
+   const b = amount ? ((old?.b ?? 0) * held + sample.b * picked + (fresh & 255) * reload) / total : 0;
    const lane = {r, g, b, amount, x: x - box.x, y: y - box.y, width};
    lanes[j] = lane;
    if (!amount && !old?.amount) continue;

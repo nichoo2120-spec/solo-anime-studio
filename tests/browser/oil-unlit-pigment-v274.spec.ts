@@ -5,7 +5,7 @@ test('oil pickup carries the same pigment under either light angle and reduces t
  const result = await page.evaluate(async () => {
   const load = (path: string) => import(path);
   const {newProject, activeLayer} = await load('/src/core/model.ts');
-  const {stockPresets} = await load('/src/core/brushes.ts');
+  const {savedOilPresets:stockPresets} = await load('/tests/fixtures/saved-oil-presets.ts');
   const {brushStrokeMetadata} = await load('/src/core/paintTips.ts');
   const {LayerRenderer} = await load('/src/engine/renderer.ts');
   const settings = stockPresets.find((p: {id: string}) => p.id === 'oil-bristle').settings;

@@ -7,7 +7,7 @@ test('three oil gestures ignore hover, stale pen samples and a pen-up away from 
   const {newProject,activeLayer}=await load('/src/core/model.ts');
   const {DocumentStore}=await load('/src/core/history.ts');
   const {StudioEngine}=await load('/src/engine/StudioEngine.ts');
-  const {stockPresets}=await load('/src/core/brushes.ts');
+  const {savedOilPresets:stockPresets}=await load('/tests/fixtures/saved-oil-presets.ts');
   const canvas=document.createElement('canvas');
   canvas.style.cssText='position:fixed;left:0;top:0;width:640px;height:300px';
   document.body.append(canvas);
@@ -54,7 +54,7 @@ test('oil pressure picks up pigment before laying down fresh colour and rotates 
  await page.goto('/');
  const result=await page.evaluate(async()=>{
   const load=(path:string)=>import(path);
-  const {stockPresets}=await load('/src/core/brushes.ts');
+  const {savedOilPresets:stockPresets}=await load('/tests/fixtures/saved-oil-presets.ts');
   const {brushStrokeMetadata}=await load('/src/core/paintTips.ts');
   const {drawStroke}=await load('/src/engine/renderer.ts');
   const {compositePaintStroke}=await load('/src/engine/paintCompositing.ts');

@@ -5,15 +5,15 @@ test('the two flat oil brushes pull a solid raised lip out of an existing patch'
  const results = await page.evaluate(async () => {
   const load = (path:string) => import(path);
   const {activeLayer,newProject} = await load('/src/core/model.ts');
-  const {stockPresets} = await load('/src/core/brushes.ts');
+  const {savedOilPresets:stockPresets} = await load('/tests/fixtures/saved-oil-presets.ts');
   const {brushStrokeMetadata} = await load('/src/core/paintTips.ts');
   const {LayerRenderer} = await load('/src/engine/renderer.ts');
   const width=340,height=240,p=newProject('Flat oil lip',width,height),layer=activeLayer(p);
   const oil=stockPresets.filter((preset:any)=>preset.category==='Oil / Impasto');
   const read=(canvas:HTMLCanvasElement)=>canvas.getContext('2d')!.getImageData(0,0,width,height).data;
   const reports=[];
-  for(const preset of oil.filter((preset:any)=>preset.settings.impastoVersion===16)){
-   const brush={...brushStrokeMetadata(preset.settings,true),kind:'stroke',tool:'brush',
+  for(const preset of oil.filter((preset:any)=>['oil-bristle','oil-flat'].includes(preset.id))){
+   const brush={...brushStrokeMetadata(preset.settings,true),impastoVersion:16,kind:'stroke',tool:'brush',
     opacity:1,size:92,pressure:true,pressureWidth:true,response:1};
    const patch={...brush,id:'patch',color:'#bd8227',points:[{x:90,y:55,p:1},{x:90,y:185,p:1}]};
    const gesture={...brush,id:'drag',size:114,color:'#2554c8',points:[
@@ -43,11 +43,10 @@ test('the two flat oil brushes pull a solid raised lip out of an existing patch'
    reports.push({id:preset.id,old:sample({...gesture,impastoVersion:15}),
     early:sample({...gesture,points:gesture.points.slice(0,3)}),next:sample(gesture)});
   }
-  return {reports,versions:oil.map((preset:any)=>[preset.id,preset.settings.impastoVersion])};
+  return reports;
  });
- expect(results.versions.filter(([,version]:[string,number])=>version===16).map(([id]:[string,number])=>id))
-  .toEqual(['oil-bristle','oil-flat']);
- for(const {id,old,early,next} of results.reports){
+ expect(results.map(({id})=>id)).toEqual(['oil-bristle','oil-flat']);
+ for(const {id,old,early,next} of results){
   expect(next.peak,id).toBeGreaterThan(old.peak);
   expect(next.opaque,id).toBeGreaterThan(55);
   expect(next.furthest,id).toBeGreaterThan(166);

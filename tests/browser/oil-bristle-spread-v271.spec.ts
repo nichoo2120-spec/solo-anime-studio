@@ -4,7 +4,7 @@ test('oil tips and their outlines spread across the stroke at steady light press
  await page.goto('/');
  const results = await page.evaluate(async () => {
   const load = (path: string) => import(path);
-  const {stockPresets} = await load('/src/core/brushes.ts');
+  const {savedOilPresets:stockPresets} = await load('/tests/fixtures/saved-oil-presets.ts');
   const {brushStrokeMetadata} = await load('/src/core/paintTips.ts');
   const {brushCursorTip} = await load('/src/engine/brushTipCursor.ts');
   const {stampPlan} = await load('/src/engine/stampBrush.ts');

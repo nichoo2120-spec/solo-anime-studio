@@ -46,3 +46,16 @@ test('brush toolbar, picker and per-brush quick settings remain usable after doc
  await page.reload();
  await expect(toolbar.getByRole('button',{name:'Dock brush toolbar top',exact:true})).toBeVisible();
 });
+
+test('the brush picker drops a previously selected oil preset',async({page})=>{
+ await page.addInitScript(()=>localStorage.setItem('solo:brush-library',JSON.stringify({
+  brushId:'oil-flat',eraserId:'eraser-hard',mode:'paint',
+  presets:[{id:'old-custom-oil',name:'My oil brush',category:'Oil / Impasto',custom:true}],
+ })));
+ await page.goto('/');
+ await expect(activeBrush(page)).toHaveAttribute('data-current-brush-id','hb');
+ const picker=await openBrushPicker(page);
+ await expect(picker.getByRole('button',{name:'Oil / Impasto',exact:true})).toHaveCount(0);
+ await picker.getByRole('button',{name:'My brushes ★',exact:true}).click();
+ await expect(picker.getByRole('button',{name:'Use My oil brush',exact:true})).toHaveCount(0);
+});

@@ -7,7 +7,7 @@ const taps = [
  {reach:.86,weight:.16}, {reach:1,weight:.48},
 ];
 
-export function flatOilCarry(dabs:StampDab[],size:number,bristles:number) {
+export function flatOilCarry(dabs:StampDab[],size:number,bristles:number,smooth=false) {
  const contact:Contact[]=[];
  let distance=0;
  for(const d of dabs) {
@@ -24,20 +24,36 @@ export function flatOilCarry(dabs:StampDab[],size:number,bristles:number) {
   const end=point.distance+size*.78*reach;
   let lo=i,hi=last;
   while(lo<hi){const mid=(lo+hi)>>1;if(contact[mid].distance<end)lo=mid+1;else hi=mid;}
-  return lo;
+  const a=contact[Math.max(i,lo-1)],b=contact[lo];
+  const length=b.distance-a.distance;
+  if(!smooth||length<=0||end>=b.distance)return {ahead:b,tail:lo===last};
+  const t=Math.max(0,(end-a.distance)/length);
+  return {ahead:{
+   x:a.x+(b.x-a.x)*t,y:a.y+(b.y-a.y)*t,
+   dx:a.dx+(b.dx-a.dx)*t,dy:a.dy+(b.dy-a.dy)*t,
+   width:a.width+(b.width-a.width)*t,distance:end,
+  },tail:false};
  }));
+ const cap=size*.065;
  return (index:number,x:number,y:number,out:OilDestination[])=>{
   const point=contact[index];
   const u=((y-point.y)*point.dx-(x-point.x)*point.dy)/Math.max(1,point.width);
   const along=(x-point.x)*point.dx+(y-point.y)*point.dy;
   const route=stations[index];
-  const wiggle=route[4]===last?Math.sin(u*34+Math.sin(u*13)*.8)*Math.sin(u*89+.6):0;
-  const tailLength=(1- Math.abs(u)*.42+wiggle*.22*bristles)*size*.105;
+  const wiggle=route[4].tail?Math.sin(u*34+Math.sin(u*13)*.8)*Math.sin(u*89+.6):0;
+  const tailLength=(1-Math.abs(u)*.42+wiggle*(smooth?.10:.22)*bristles)*size*.105;
   const rim=Math.sign(u)*Math.min(.88,Math.abs(u)**.75);
   for(let tap=0;tap<taps.length;tap++){
-   const index=route[tap],ahead=contact[index],dest=out[tap];
-   const travel=index===last?Math.min(tailLength,along):along;
-   const cross=(tap===4?u*.69+rim*.31:u)*ahead.width;
+   const {ahead,tail}=route[tap],dest=out[tap];
+   let travel=along;
+   if(tail){
+    if(smooth){
+     const past=along-tailLength;
+     const blend=Math.max(0,Math.min(1,(past+cap)/(2*cap)));
+     travel=along-cap*blend*blend-Math.max(0,past-cap);
+    }else travel=Math.min(tailLength,along);
+   }
+   const cross=(tap===4?(smooth?u*.75+rim*.25:u*.69+rim*.31):u)*ahead.width;
    dest.x=ahead.x+ahead.dx*travel-ahead.dy*cross;
    dest.y=ahead.y+ahead.dy*travel+ahead.dx*cross;
    dest.weight=taps[tap].weight;

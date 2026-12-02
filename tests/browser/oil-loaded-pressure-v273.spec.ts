@@ -4,7 +4,7 @@ test('light pressure moves loaded oil and firmer pressure reloads the brush', as
  await page.goto('/');
  const results = await page.evaluate(async () => {
   const load = (path: string) => import(path);
-  const {stockPresets} = await load('/src/core/brushes.ts');
+  const {savedOilPresets:stockPresets} = await load('/tests/fixtures/saved-oil-presets.ts');
   const {brushStrokeMetadata} = await load('/src/core/paintTips.ts');
   const {drawStroke} = await load('/src/engine/renderer.ts');
   const {compositePaintStroke} = await load('/src/engine/paintCompositing.ts');

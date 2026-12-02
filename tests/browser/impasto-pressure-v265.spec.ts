@@ -4,7 +4,7 @@ test('new oil tips give light pen pressure more width and taper only a light rel
  await page.goto('/');
  const result=await page.evaluate(async()=>{
   const load=(path:string)=>import(path);
-  const {stockPresets}=await load('/src/core/brushes.ts');
+  const {savedOilPresets:stockPresets}=await load('/tests/fixtures/saved-oil-presets.ts');
   const {brushStrokeMetadata}=await load('/src/core/paintTips.ts');
   const {stampPlan}=await load('/src/engine/stampBrush.ts');
   const {finalGeometry}=await load('/src/engine/geometryCache.ts');

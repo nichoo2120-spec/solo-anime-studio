@@ -4,7 +4,7 @@ test('overlapping brush dabs remove only the pressure fraction of a ridge per pa
  await page.goto('/');
  const checks = await page.evaluate(async () => {
   const load = (path: string) => import(path);
-  const {stockPresets} = await load('/src/core/brushes.ts');
+  const {savedOilPresets:stockPresets} = await load('/tests/fixtures/saved-oil-presets.ts');
   const {brushStrokeMetadata} = await load('/src/core/paintTips.ts');
   const {flattenOilHeight} = await load('/src/engine/stampBrush.ts');
   const {finalGeometry} = await load('/src/engine/geometryCache.ts');

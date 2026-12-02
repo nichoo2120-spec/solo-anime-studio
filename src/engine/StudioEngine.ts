@@ -17,7 +17,7 @@ function penTilt(e:PointerEvent):{az:number;alt:number}|undefined{const ev=e as 
 import {cacheProjectRasters,restoreProjectRasters} from './projectRasterCache';
 import {canEditStrokeWidth,validWidthPoints,type WidthPoint} from '../core/widthPoints';
 import type {InkFlowControls} from '../core/inkFlow';
-import {LiveBlendWorker,workerBlendEligible} from './LiveBlendWorker';
+import {LiveBlendWorker,workerBlendEligible,workerOilEligible} from './LiveBlendWorker';
 import {DrawingFrameCache} from './DrawingFrameCache';
 import type {DryBristleControls} from '../core/dryBrush';
 import {NavigationSnapshot} from './NavigationSnapshot';
@@ -202,8 +202,8 @@ export class StudioEngine {
   const done=input.done.then(previous=>{
    const current=this.store.getSnapshot();if(!previous||!previous.width||!target||this.disposed||this.renderer!==renderer||current.id!==p.id||!current.layers.some(l=>l.operations.includes(snapshot))&&!current.animation?.frames.some(f=>Object.values(f.drawings).some(ops=>ops.includes(snapshot))))return undefined;
    exactBase=previous;return this.withViewContext(this.view,window.devicePixelRatio||1,(ctx,matrix)=>{
-    this.inkDisplay.finishNativePreview(ctx,layer,p,renderer);const ready=this.inkDisplay.baseReady(layer,p,matrix,this.canvas.width,this.canvas.height,renderer),clean=layer.operations.some(op=>op.kind==='stroke'&&displayCleanInk(op)),ownership=ready&&clean?this.inkDisplay.mixBaseline(ctx,layer,p,renderer):undefined;
-    const surface=this.blendWorker.preview(snapshot,previous,undefined,clean,ownership),finished=surface&&this.blendWorker.finish(snapshot);if(!finished)return undefined;
+    this.inkDisplay.finishNativePreview(ctx,layer,p,renderer);const ready=this.inkDisplay.baseReady(layer,p,matrix,this.canvas.width,this.canvas.height,renderer),clean=!workerOilEligible(snapshot)&&layer.operations.some(op=>op.kind==='stroke'&&displayCleanInk(op)),ownership=ready&&clean?this.inkDisplay.mixBaseline(ctx,layer,p,renderer):undefined;
+    const surface=this.blendWorker.preview(snapshot,previous,undefined,clean,ownership,()=>this.oilMaterialFor(snapshot,layer,p)),finished=surface&&this.blendWorker.finish(snapshot);if(!finished)return undefined;
     if(ready&&clean){this.inkDisplay.paintNativePreview(ctx,layer,p,renderer,snapshot,finished.preview,undefined,this.blendWorker.deltaFor(snapshot),false);this.inkDisplay.setPendingNativeLayer(target!.layer,target!.project);}this.request();return finished.done;
    });
   }).catch(()=>undefined);
@@ -750,7 +750,8 @@ export class StudioEngine {
    if(this.worldOnlyStroke){this.strokeDirty=false;}
    else if(this.stroke.silkBlendVersion){
     this.strokeDirty=false;livePainted=!this.blendWorker.available()||!!this.strokeMirror;
-   }else if(workerBlendEligible(this.stroke)&&this.blendWorker.available()&&!this.strokeMirror){
+   }else if(workerBlendEligible(this.stroke)&&this.blendWorker.available()&&!this.strokeMirror&&
+    !(workerOilEligible(this.stroke)&&this.initialPressurePending)){
     this.strokeDirty=false;livePainted=false;
   }else if((this.stroke.brushBlendVersion??0)>=10){
     const mask=this.scratch.getContext('2d')!;mask.clearRect(0,0,this.scratch.width,this.scratch.height);
@@ -841,7 +842,7 @@ export class StudioEngine {
    if(!(denseStroke&&l.id===this.strokeTarget?.layer&&this.initialPressurePending&&denseStroke.points.length===1)&&!this.mirrorDrawing.enabled&&(selectionStable||!displayed.operations.some(o=>selectedStrokeIds.has(o.id)))&&!(l.id===p.activeLayerId&&this.selection.length&&!selectionStable)&&this.inkDisplay.paint(ctx,displayed,p,denseStroke&&l.id===this.strokeTarget?.layer?denseStroke:undefined,denseStroke&&l.id===this.strokeTarget?.layer?this.liveGeometry:undefined,this.renderer,dirtyFrame)){if(cachedDrawing||warmDrawing)this.drawingFrames.rememberInk(l.id,this.inkDisplay.cachedSurface(l.id));continue;}
    let c=this.renderer.getDisplay(displayed,p);
    if(!selectionStable&&displayed.operations.some(o=>selectedStrokeIds.has(o.id))){ctx.globalAlpha=l.opacity;ctx.drawImage(this.exactStrokePreview(displayed,p),0,0);continue;}
-   const workerPreview=denseStroke&&l.id===this.strokeTarget?.layer&&!this.strokeMirror&&workerBlendEligible(denseStroke)?this.blendWorker.preview(denseStroke,c,denseStroke.nativeMixVersion!==undefined?denseStroke.points.length:this.liveGeometry,displayed.operations.some(op=>op.kind==='stroke'&&displayCleanInk(op)),displayed.operations.some(op=>op.kind==='stroke'&&displayCleanInk(op))?this.inkDisplay.mixBaseline(ctx,displayed,p,this.renderer):undefined):undefined;
+   const workerPreview=denseStroke&&!(workerOilEligible(denseStroke)&&this.initialPressurePending)&&l.id===this.strokeTarget?.layer&&!this.strokeMirror&&workerBlendEligible(denseStroke)?this.blendWorker.preview(denseStroke,c,denseStroke.nativeMixVersion!==undefined?denseStroke.points.length:this.liveGeometry,displayed.operations.some(op=>op.kind==='stroke'&&displayCleanInk(op)),!workerOilEligible(denseStroke)&&displayed.operations.some(op=>op.kind==='stroke'&&displayCleanInk(op))?this.inkDisplay.mixBaseline(ctx,displayed,p,this.renderer):undefined,()=>this.oilMaterialFor(denseStroke,displayed,p)):undefined;
    if(workerPreview){this.blendSource=c;c=workerPreview;}else if(denseStroke?l.id===this.strokeTarget?.layer:l.id===p.activeLayerId&&this.selection.length&&!selectionStable){const preview=this.previewSurface;if(preview.width!==p.width){preview.width=p.width;this.previewStrokeId='';this.previewRestore=undefined;}if(preview.height!==p.height){preview.height=p.height;this.previewStrokeId='';this.previewRestore=undefined;}const pc=preview.getContext('2d')!,samePreview=denseStroke&&this.previewStrokeId===denseStroke.id&&this.previewBase===c&&this.previewBaseOperations===displayed.operations;
     const bounds=denseStroke&&this.liveGeometry?this.pigmentPreviewBounds(denseStroke,p,this.liveGeometry):undefined,restore=this.previewRestore;
     const dirty=samePreview&&livePainted&&!this.strokeMirror&&(denseStroke?.brushBlendVersion??0)<10?this.liveRaster.lastRegion:
@@ -862,7 +863,7 @@ export class StudioEngine {
     else{this.previewStrokeId='';this.previewBase=undefined;this.previewBaseOperations=undefined;}
     this.previewFootprint=bounds;
     c=preview;}
-   if(denseStroke&&l.id===this.strokeTarget?.layer&&!this.strokeMirror&&(!dirtyFrame||dirtyFrame.width>0&&dirtyFrame.height>0)&&this.inkDisplay.paintNativePreview(ctx,displayed,p,this.renderer,denseStroke,c,this.liveGeometry,workerPreview?this.blendWorker.deltaFor(denseStroke):undefined,true,workerPreview?undefined:this.scratch))continue;
+   if(denseStroke&&l.id===this.strokeTarget?.layer&&!this.strokeMirror&&!(workerPreview&&workerOilEligible(denseStroke))&&(!dirtyFrame||dirtyFrame.width>0&&dirtyFrame.height>0)&&this.inkDisplay.paintNativePreview(ctx,displayed,p,this.renderer,denseStroke,c,this.liveGeometry,workerPreview?this.blendWorker.deltaFor(denseStroke):undefined,true,workerPreview?undefined:this.scratch))continue;
    const presentStart=blendTiming.start();ctx.globalAlpha=l.opacity;ctx.drawImage(c,0,0);blendTiming.end('present',presentStart);blendTiming.finish();
   }if(snapshotPending&&snapshotPassed){this.editingSnapshot.capture(ctx,snapshotKey!);snapshotPending=false;}
   // Animation can change cels again before a navigation preview is useful.

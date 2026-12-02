@@ -4,7 +4,7 @@ test('each pen tip leaves a crowned end and its own continuous bristle relief', 
   await page.goto('/');
   const brushes = await page.evaluate(async () => {
     const load = (path: string) => import(path);
-    const { stockPresets } = await load('/src/core/brushes.ts');
+    const {savedOilPresets:stockPresets} = await load('/tests/fixtures/saved-oil-presets.ts');
     const { brushStrokeMetadata } = await load('/src/core/paintTips.ts');
     const { drawStroke } = await load('/src/engine/renderer.ts');
     return stockPresets.filter((p: {category: string}) => p.category === 'Oil / Impasto')
@@ -29,7 +29,7 @@ test('each pen tip leaves a crowned end and its own continuous bristle relief', 
   expect(brushes).toHaveLength(5);
   expect(new Set(brushes.map(b => b.profile)).size).toBe(5);
   for (const brush of brushes) {
-    expect(brush.version).toBe(brush.tip==='bristle'||brush.tip==='flat'?16:15);
+    expect(brush.version).toBe(19);
     expect(brush.relief).toBeGreaterThan(2);
     expect(brush.drift).toBeLessThanOrEqual(3);
     expect(brush.capSteps).toBeGreaterThan(4);
@@ -40,7 +40,7 @@ test('the moving pen matches a fresh render after each group of samples', async 
   await page.goto('/');
   const result = await page.evaluate(async () => {
     const load = (path: string) => import(path);
-    const { stockPresets } = await load('/src/core/brushes.ts');
+    const {savedOilPresets:stockPresets} = await load('/tests/fixtures/saved-oil-presets.ts');
     const { brushStrokeMetadata } = await load('/src/core/paintTips.ts');
     const { drawStroke } = await load('/src/engine/renderer.ts');
     const { strokeGeometry } = await load('/src/engine/strokeGeometry.ts');

@@ -7,23 +7,25 @@ const profiles = {
  flat: 'M5 61 C8 46 19 44 25 36 C31 29 38 34 44 28 C48 23 54 25 61 19 C68 13 74 23 81 17 C90 9 98 17 105 14 C113 10 121 13 121 21 C120 32 112 35 104 37 C111 44 118 49 120 59 C121 67 113 68 103 68 C100 77 87 76 80 85 C75 93 61 92 56 101 C47 108 40 100 34 105 C24 110 19 103 16 95 C10 92 5 83 5 61 Z M80 100 C86 93 96 85 105 86 C102 95 91 103 80 100 Z',
  highlight: 'M5 65 C10 54 8 44 16 39 C30 34 39 45 49 33 C54 27 66 29 75 22 C85 12 97 7 103 18 C111 30 102 38 108 45 C114 50 119 56 113 63 C105 69 114 71 122 75 C128 80 121 89 110 90 C100 91 103 102 93 103 C85 103 81 95 74 98 C67 101 65 116 54 116 C42 116 43 101 34 103 C22 105 13 96 11 87 Z M61 119 C65 113 76 109 81 112 C80 118 70 124 61 119 Z M88 113 C91 109 98 107 101 111 C99 116 92 119 88 113 Z',
 };
-const cache = new Map<OilTip | "bristle-flat", Float32Array>();
-const size = 128;
+const cache = new Map<string, Float32Array>();
 const flatBristles = 'M12 24 Q12 16 21 16 L104 16 Q113 16 113 25 Q123 27 117 36 Q111 42 118 48 Q124 54 117 62 Q109 68 117 75 Q124 80 116 88 Q110 93 116 101 Q119 111 109 112 L21 112 Q12 112 12 103 Z';
 
-export function oilSilhouette(tip: OilTip, flat=false) {
- const key=flat?'bristle-flat':tip;
+export function oilSilhouette(tip: OilTip, flat=false, size=128) {
+ const key = [tip, flat, size].join(':');
  const cached = cache.get(key);
  if (cached) return cached;
  const canvas = Object.assign(document.createElement('canvas'), {width: size, height: size});
  const ctx = canvas.getContext('2d', {willReadFrequently: true})!;
- if(flat)ctx.setTransform(0,1,-1,0,size,0);
+ const scale = size / 128;
+ if(flat) ctx.setTransform(0,scale,-scale,0,size,0);
+ else ctx.scale(scale,scale);
  ctx.fill(new Path2D(flat ? flatBristles : profiles[tip === 'bristle' ? 'flat' : tip]));
  const {data} = ctx.getImageData(0, 0, size, size);
  const distance = new Float32Array(size * size);
  for (let y = 1; y < size - 1; y++) for (let x = 1; x < size - 1; x++) {
   const i = y * size + x;
-  distance[i] = data[i * 4 + 3] >= 128 ? size : 0;
+  const coverage = data[i * 4 + 3] / 255;
+  distance[i] = size === 128 ? (coverage >= 128 / 255 ? size : 0) : coverage === 1 ? size : coverage;
  }
  // Distance inside the tip supplies the soft edge and shoulder from the
  // same footprint. Detached bristles retain their own edge distance.
@@ -37,7 +39,7 @@ export function oilSilhouette(tip: OilTip, flat=false) {
   distance[i] = Math.min(distance[i], distance[i + 1] + 1, distance[i + size] + 1,
    distance[i + size - 1] + Math.SQRT2, distance[i + size + 1] + Math.SQRT2);
  }
- for (let i = 0; i < distance.length; i++) distance[i] = Math.max(0, distance[i] - .35) / 64;
+ for (let i = 0; i < distance.length; i++) distance[i] = Math.max(0, distance[i] - .35) / (size / 2);
  cache.set(key, distance);
  return distance;
 }

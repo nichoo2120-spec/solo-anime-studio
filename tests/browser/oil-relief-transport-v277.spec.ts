@@ -5,7 +5,7 @@ test('a light oil pass relocates existing relief and pigment without laying fres
  const result = await page.evaluate(async () => {
   const load = (path: string) => import(path);
   const {newProject, activeLayer} = await load('/src/core/model.ts');
-  const {stockPresets} = await load('/src/core/brushes.ts');
+  const {savedOilPresets:stockPresets} = await load('/tests/fixtures/saved-oil-presets.ts');
   const {brushStrokeMetadata} = await load('/src/core/paintTips.ts');
   const {LayerRenderer} = await load('/src/engine/renderer.ts');
   const width=320,height=220, project=newProject('Moved paint',width,height);

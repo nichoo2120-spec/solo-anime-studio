@@ -7,7 +7,7 @@ for(const wet of [false,true,'oil'])test(`all five oil brushes keep the displaye
   const {activeLayer,newProject}=await load('/src/core/model.ts');
   const {DocumentStore}=await load('/src/core/history.ts');
   const {StudioEngine}=await load('/src/engine/StudioEngine.ts');
-  const {stockPresets}=await load('/src/core/brushes.ts');
+  const {savedOilPresets:stockPresets}=await load('/tests/fixtures/saved-oil-presets.ts');
   const {brushStrokeMetadata}=await load('/src/core/paintTips.ts');
   const canvas=document.createElement('canvas');
   canvas.style.cssText='position:fixed;left:0;top:0;width:640px;height:480px';
@@ -31,7 +31,7 @@ for(const wet of [false,true,'oil'])test(`all five oil brushes keep the displaye
   const results=[];
   try{
    for(const preset of stockPresets.filter((p:any)=>p.category==='Oil / Impasto')){
-    engine.setInput('brush',{...preset.settings,size:50,color:'#9e5836'});
+    engine.setInput('brush',{...preset.settings,impastoVersion:17,size:50,color:'#9e5836'});
     const send=(type:string,i:number)=>{
      const x=170+i*4,y=210+30*Math.sin(i*.14);
      canvas.dispatchEvent(new PointerEvent(type,{pointerId:14,pointerType:'pen',isPrimary:true,button:0,
@@ -61,7 +61,7 @@ test('flat bristles turn across the path and tight loops stay inside the lightin
  await page.goto('/');
  const result=await page.evaluate(async()=>{
   const load=(p:string)=>import(p);
-  const {stockPresets}=await load('/src/core/brushes.ts');
+  const {savedOilPresets:stockPresets}=await load('/tests/fixtures/saved-oil-presets.ts');
   const {brushStrokeMetadata}=await load('/src/core/paintTips.ts');
   const {drawStroke}=await load('/src/engine/renderer.ts');
   const {stampPlan}=await load('/src/engine/stampBrush.ts');

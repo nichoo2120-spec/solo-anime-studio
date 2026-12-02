@@ -25,13 +25,14 @@ export function oilContact(s: ImpastoControls, pressure: number, heightOnly = fa
   const dry = 1 - Math.round(clamp(pressure) * 8) / 8;
   const irregular = (s.impastoVersion ?? 0) >= 9;
   const flat = (s.impastoVersion ?? 0) >= 12 && tip === 'bristle';
-  const silhouette = (s.impastoVersion ?? 0) >= 10 ? oilSilhouette(tip,flat) : undefined;
+  const smooth = (s.impastoVersion ?? 0) >= 17;
+  const size = smooth ? 256 : 128;
+  const silhouette = (s.impastoVersion ?? 0) >= 10 ? oilSilhouette(tip, flat, size) : undefined;
   const softEdge = (s.impastoVersion ?? 0) >= 13;
-  const raisedLip = s.impastoVersion === 16 && heightOnly;
-  const key = [tip, softness, strength, dry, heightOnly, irregular, !!silhouette, flat, softEdge, raisedLip].join(':');
+  const raisedLip = (s.impastoVersion === 16 || smooth && (tip === 'bristle' || tip === 'flat')) && heightOnly;
+  const key = [tip, softness, strength, dry, heightOnly, irregular, !!silhouette, flat, softEdge, raisedLip, smooth].join(':');
   const hit = cache.get(key);
   if (hit) return hit;
-  const size = 128;
   const canvas = Object.assign(document.createElement('canvas'), { width: size, height: size });
   const ctx = canvas.getContext('2d')!;
   const pixels = ctx.createImageData(size, size);
@@ -60,9 +61,9 @@ export function oilContact(s: ImpastoControls, pressure: number, heightOnly = fa
       if (heightOnly) {
         const bodyRadius = silhouette ? Math.min(1, radius * radius) : radius * radius;
         const rimWidth = tip === 'bristle' ? .095 : .14;
-        const rim = raisedLip ? .45 * ease(1 - Math.abs(Math.abs(u) - .79 - .028*Math.sin(9*u)) / rimWidth) : 0;
+        const rim = raisedLip ? (smooth ? .32 : .45) * ease(1 - Math.abs(Math.abs(u) - .79 - .028*Math.sin(9*u)) / (smooth ? rimWidth * 1.28 : rimWidth)) : 0;
         const body = profile.crown * (.76 + .24 * (1 - bodyRadius)) + rim;
-        gray = Math.round(255 * clamp(ease(edge / (raisedLip ? .16 : .22)) * (body - strength * profile.ridge * (1 - groove))));
+        gray = Math.round(255 * clamp(ease(edge / (raisedLip ? .16 : .22)) * (body - strength * profile.ridge * (1 - groove) * (smooth ? .76 : 1))));
       } else {
         const coverage = ease(edge / ((softEdge ? .055 : .025) + softness * .09 + dry * .07));
         const gap = irregular ? ease((radius - .48) / .47) * dry * strength * (1 - groove) ** 3 : 0;
