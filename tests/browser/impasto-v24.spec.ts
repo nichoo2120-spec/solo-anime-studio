@@ -1,17 +1,17 @@
 import {chromium,expect,test} from '@playwright/test';
 
 for(const backend of ['cpu','legacy-webgl2','software-webgl','hardware-webgl'] as const){
- const version=backend==='legacy-webgl2'?24:25;
+ const version=backend==='legacy-webgl2'?24:26;
  const expectedBackend=backend==='legacy-webgl2'||backend==='hardware-webgl'?'webgl2':'cpu';
  const args=backend==='cpu'?['--disable-gpu','--disable-webgl']:backend==='hardware-webgl'?[]:['--use-angle=swiftshader','--enable-unsafe-swiftshader'];
  async function checkHardware(page:import('@playwright/test').Page){
   if(backend!=='hardware-webgl')return;
-  const native=await page.evaluate(async()=>{
+  const native=await page.evaluate(async(version)=>{
    const load=(path:string)=>import(path);
    const {warmOilLighting,oilLightingBackend}=await load('/src/engine/oilLightV24.ts');
-   warmOilLighting(25);
+   warmOilLighting(version);
    return oilLightingBackend()==='webgl2';
-  });
+  },version);
   test.skip(!native,'Hardware WebGL2 is unavailable on this runner');
  }
 
@@ -156,6 +156,7 @@ for(const backend of ['cpu','legacy-webgl2','software-webgl','hardware-webgl'] a
   const browser=await chromium.launch({channel,args});
   try{
    const page=await browser.newPage({baseURL,viewport:{width:1440,height:960}});
+   await page.route(new URL('/',baseURL).href, route=>route.fulfill({contentType:'text/html',body:'<!doctype html>'}));
    await page.goto('/');
    await checkHardware(page);
    const rows=await page.evaluate(async(version)=>{
@@ -166,17 +167,19 @@ for(const backend of ['cpu','legacy-webgl2','software-webgl','hardware-webgl'] a
     const {StudioEngine}=await load('/src/engine/StudioEngine.ts');
     const frame=()=>new Promise(requestAnimationFrame);
     const rows=[];
-    for(const preset of stockPresets.filter((p:any)=>p.settings.impastoVersion>=24))for(const size of [50,150,300,500]){
-     const canvas=document.createElement('canvas');
-     canvas.style.cssText='position:fixed;left:0;top:0;width:1120px;height:700px';
-     document.body.append(canvas);
-     canvas.setPointerCapture=()=>{};canvas.hasPointerCapture=()=>false;
-     const engine=new StudioEngine(canvas,new DocumentStore(newProject('Oil benchmark',1120,700)),()=>{});
-     try{
-      engine.setView({x:0,y:0,zoom:1,rotation:0});
+    const canvas=document.createElement('canvas');
+    canvas.style.cssText='position:fixed;left:0;top:0;width:1120px;height:700px';
+    document.body.append(canvas);
+    canvas.setPointerCapture=()=>{};canvas.hasPointerCapture=()=>false;
+    const engine=new StudioEngine(canvas,new DocumentStore(newProject('Oil benchmark',1120,700)),()=>{});
+    try{
+     engine.setView({x:0,y:0,zoom:1,rotation:0});
+     const render=engine.render.bind(engine);
+     // The editor, including its worker, stays open between strokes.
+     for(const preset of stockPresets.filter((p:any)=>p.settings.impastoVersion>=24))for(const size of [50,150,300,500]){
       engine.setInput('brush',{...preset.settings,impastoVersion:version,color:'#bb761c',size});
       await frame();await frame();
-      const render=engine.render.bind(engine),costs:number[]=[];
+      const costs:number[]=[];
       let begin=0,first=Infinity;
       engine.render=()=>{
        const start=performance.now();
@@ -203,9 +206,10 @@ for(const backend of ['cpu','legacy-webgl2','software-webgl','hardware-webgl'] a
       const penUp=performance.now()-released,undoStart=performance.now();
       engine.historyNavigation('undo');engine.render();
       costs.sort((a,b)=>a-b);
+      engine.render=render;
       rows.push({preset:preset.id,size,p95:costs[Math.ceil(costs.length*.95)-1],first:Number.isFinite(first)?first:null,penUp,undo:performance.now()-undoStart});
-     }finally{engine.dispose();canvas.remove();}
-    }
+     }
+    }finally{engine.dispose();canvas.remove();}
     return rows;
    },version);
    console.log(`Oil ${backend} timings (ms) ${JSON.stringify(rows)}`);

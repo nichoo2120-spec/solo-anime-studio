@@ -35,6 +35,7 @@ let oilPreviewDelivery:Promise<void>|undefined;
 let oilPigment:HTMLCanvasElement|undefined,oilHeight:HTMLCanvasElement|undefined;
 let retainedOil:{key:string;layer:Layer;project:Project;renderer:LayerRenderer}|undefined;
 let compactReplies=false,lastPixels:Uint8ClampedArray|undefined;
+let oilMask:OffscreenCanvas|undefined;
 let nativeMask:OffscreenCanvas|undefined;let nativeStrokeRaster:LiveStrokeRaster|undefined;
 let activeStroke:Stroke|undefined,activeStrokeToken=0;
 let characterPreviewKey:string|undefined,characterMaskBounds:RasterRegion|undefined;
@@ -87,7 +88,7 @@ worker.onmessage=async({data:j})=>{
    for(const c of [deltaRead,deltaMask,deltaPaint])if(c)c.width=c.height=0;deltaRead=deltaMask=deltaPaint=undefined;
    resetWetSmudgeCaches();resetGentleBlend();resetSilkBlend();resetBrushBlend();setLiveBlendSample(j.kind==='begin'?j.blendSample:undefined);if(target)resetPigmentMix(target as unknown as HTMLCanvasElement,true);nativeStrokeRaster?.reset();token=j.token;region=undefined;
    if(nativeMask)nativeMask.getContext('2d')!.reset();
-   if(j.kind==='cancel'){if(!j.reuseSurfaces){retainedOil?.renderer.clear();retainedOil=undefined;blankOilPatch=undefined;if(target)resetPigmentMix(target as unknown as HTMLCanvasElement);for(const c of [base,target,nativeMask])if(c)c.width=c.height=0;base=target=nativeMask=undefined;nativeStrokeRaster=undefined;lastPixels=undefined;surfaceMode=undefined;}return;}
+   if(j.kind==='cancel'){if(!j.reuseSurfaces){retainedOil?.renderer.clear();retainedOil=undefined;blankOilPatch=oilMask=undefined;if(target)resetPigmentMix(target as unknown as HTMLCanvasElement);for(const c of [base,target,nativeMask])if(c)c.width=c.height=0;base=target=nativeMask=undefined;nativeStrokeRaster=undefined;lastPixels=undefined;surfaceMode=undefined;}return;}
    const readFrequently=j.nativeDelta||j.readFrequently!==false;
    if(!base||!target||base.width!==j.width||base.height!==j.height||surfaceMode!==readFrequently){
     if(target)resetPigmentMix(target as unknown as HTMLCanvasElement);if(base)base.width=base.height=0;if(target)target.width=target.height=0;
@@ -202,7 +203,7 @@ worker.onmessage=async({data:j})=>{
     const patch=blankOilPatch??=new OffscreenCanvas(r.width,r.height);
     if(patch.width!==r.width)patch.width=r.width;
     if(patch.height!==r.height)patch.height=r.height;
-    const mask=patch.getContext('2d')! as unknown as CanvasRenderingContext2D;
+    const mask=patch.getContext('2d',{willReadFrequently:(s.impastoVersion??0)>=26})! as unknown as CanvasRenderingContext2D;
     mask.resetTransform();
     mask.clearRect(0,0,r.width,r.height);
     mask.save();
@@ -217,13 +218,19 @@ worker.onmessage=async({data:j})=>{
     worker.postMessage({token:j.token,serial:j.serial,bitmap,region:r,final:j.final},[bitmap]);
     return;
    }
-   if(!nativeMask||nativeMask.width!==target.width||nativeMask.height!==target.height)nativeMask=new OffscreenCanvas(target.width,target.height);
-   const mask=nativeMask.getContext('2d')! as unknown as CanvasRenderingContext2D;
+   const cpuOil=(s.impastoVersion??0)>=26;
+   let surface=cpuOil?oilMask:nativeMask;
+   if(!surface||surface.width!==target.width||surface.height!==target.height){
+    surface=new OffscreenCanvas(target.width,target.height);
+    if(cpuOil)oilMask=surface;
+    else nativeMask=surface;
+   }
+   const mask=surface.getContext('2d',{willReadFrequently:cpuOil})! as unknown as CanvasRenderingContext2D;
    mask.clearRect(r.x,r.y,r.width,r.height);
    drawStroke(mask,s,'final',geometry,false,true,false,(s.impastoVersion??0)>=24?oilHeight:undefined);
    tc.clearRect(r.x,r.y,r.width,r.height);
    tc.drawImage(bc,r.x,r.y,r.width,r.height,r.x,r.y,r.width,r.height);
-   compositePaintStroke(tc,nativeMask as unknown as HTMLCanvasElement,s,0,0,footprint,bc,oilPigment,oilHeight,false,geometry);
+   compositePaintStroke(tc,surface as unknown as HTMLCanvasElement,s,0,0,footprint,bc,oilPigment,oilHeight,false,geometry);
   }else if(!!s.nativeMixVersion||(s.paintTipVersion===2||s.dryBristleVersion===3)&&s.brushTip!=='color-blender'){
    if(!nativeMask||nativeMask.width!==target.width||nativeMask.height!==target.height){nativeMask=new OffscreenCanvas(target.width,target.height);nativeStrokeRaster??=new LiveStrokeRaster();}
    // Rebuild the canonical final mask, but retain carried pigment: contacts

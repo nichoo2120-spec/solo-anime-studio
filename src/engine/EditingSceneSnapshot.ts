@@ -39,7 +39,7 @@ export class EditingSceneSnapshot{
   * last group layer and before any other layer is drawn. */
  capture(ctx:CanvasRenderingContext2D,key:EditingSnapshotKey){
   const c=this.surface??=document.createElement('canvas');if(c.width!==key.width)c.width=key.width;if(c.height!==key.height)c.height=key.height;
-  const out=c.getContext('2d')!;out.resetTransform();out.globalAlpha=1;out.imageSmoothingEnabled=false;out.globalCompositeOperation='copy';out.drawImage(ctx.canvas,0,0);out.globalCompositeOperation='source-over';
+  const out=c.getContext('2d',{willReadFrequently:ctx.getContextAttributes?.().willReadFrequently})!;out.resetTransform();out.globalAlpha=1;out.imageSmoothingEnabled=false;out.globalCompositeOperation='copy';out.drawImage(ctx.canvas,0,0);out.globalCompositeOperation='source-over';
   this.key=key;
  }
  invalidate(){this.key=undefined;}

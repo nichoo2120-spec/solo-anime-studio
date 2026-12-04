@@ -22,12 +22,12 @@ function ease(v: number) {
 const cache = new Map<string, HTMLCanvasElement>();
 const sweptContacts = new Map<string, HTMLCanvasElement>();
 
-function sweptContact(softness:number,loaded:boolean){
- const key=[softness,loaded].join(':');
+function sweptContact(softness:number,loaded:boolean,cpu:boolean){
+ const key=[softness,loaded,cpu].join(':');
  const hit=sweptContacts.get(key);
  if(hit)return hit;
  const canvas=Object.assign(document.createElement('canvas'),{width:256,height:256});
- const ctx=canvas.getContext('2d')!;
+ const ctx=canvas.getContext('2d',cpu?{willReadFrequently:true}:undefined)!;
  ctx.scale(2,2);
  if(softness>0)ctx.filter=`blur(${softness*1.9}px)`;
  ctx.fillStyle='#fff';
@@ -40,7 +40,7 @@ function sweptContact(softness:number,loaded:boolean){
 }
 
 export function oilContact(s: ImpastoControls, pressure: number, heightOnly = false): HTMLCanvasElement {
-  if((s.impastoVersion??0)>=21&&!heightOnly)return sweptContact(s.oilSoftness??.2,(s.impastoVersion??0)>=24);
+  if((s.impastoVersion??0)>=21&&!heightOnly)return sweptContact(s.oilSoftness??.2,(s.impastoVersion??0)>=24,(s.impastoVersion??0)>=26);
   const flatOil = (s.impastoVersion ?? 0) >= 20;
   const loaded=(s.impastoVersion??0)>=24;
   const tip = s.oilTip ?? 'filbert', profile = flatOil && !loaded ? flatOilProfile : profiles[tip];
@@ -53,11 +53,11 @@ export function oilContact(s: ImpastoControls, pressure: number, heightOnly = fa
   const silhouette = (s.impastoVersion ?? 0) >= 10 ? oilSilhouette(tip, flat, size, flatOil,loaded) : undefined;
   const softEdge = (s.impastoVersion ?? 0) >= 13;
   const raisedLip = (s.impastoVersion === 16 || smooth && (tip === 'bristle' || tip === 'flat')) && heightOnly;
-  const key = [tip, softness, strength, dry, heightOnly, irregular, !!silhouette, flat, softEdge, raisedLip, smooth, flatOil,loaded].join(':');
+  const key = [tip, softness, strength, dry, heightOnly, irregular, !!silhouette, flat, softEdge, raisedLip, smooth, flatOil,loaded,(s.impastoVersion??0)>=26].join(':');
   const hit = cache.get(key);
   if (hit) return hit;
   const canvas = Object.assign(document.createElement('canvas'), { width: size, height: size });
-  const ctx = canvas.getContext('2d')!;
+  const ctx = canvas.getContext('2d',(s.impastoVersion??0)>=26?{willReadFrequently:true}:undefined)!;
   const pixels = ctx.createImageData(size, size);
   const axial = Array.from({ length: size }, (_, y) => Math.abs((y + .5) * 2 / size - 1) ** profile.exponent);
   const tipEnds = irregular ? Array.from({ length: size }, (_, y) => Math.abs((y + .5) * 2 / size - 1) ** 2.4) : undefined;
@@ -175,7 +175,9 @@ export function sweepOilHeight(ctx: CanvasRenderingContext2D, s: ImpastoControls
     ctx.restore();
     return;
   }
-  ctx.globalCompositeOperation = 'lighten';
+  // A single grayscale stamp over black needs no MAX blend. Source-over
+  // gives the same relief and keeps the ordinary Canvas stamping fast path.
+  ctx.globalCompositeOperation = (s.impastoVersion??0)>=26&&dabs.length===1?'source-over':'lighten';
   const continuous=s.impastoVersion===20&&dabs.length>2&&!s.oilCanvas;
   if(continuous){
     ctx.globalCompositeOperation='source-over';

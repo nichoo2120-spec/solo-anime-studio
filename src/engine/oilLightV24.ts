@@ -34,6 +34,8 @@ type Lighting={nx:number;ny:number;gloss:number;specular:number;weave:number};
 type Gpu={software:boolean;canvas:HTMLCanvasElement;gl:WebGL2RenderingContext;texture:WebGLTexture;program:WebGLProgram;width:number;height:number;limit:number;uniforms:Record<string,WebGLUniformLocation|null>};
 let gpu:Gpu|undefined,fallbackOnly=false,noHardware=false,cpu:HTMLCanvasElement|undefined;
 let cpuPixels:ImageData|undefined;
+let reliefFloats:Float32Array|undefined;
+let softwareCanvas:HTMLCanvasElement|undefined;
 let lastBackend:'webgl2'|'cpu'|undefined;
 export function oilLightingBackend(){return lastBackend;}
 const blankTiles=new OilHeightTiles();
@@ -102,17 +104,20 @@ export function warmOilLighting(version?:number){
  gpuLight(new Float32Array(1),1,1,[0,0,0],{nx:0,ny:0,gloss:.55,specular:.48,weave:0},{x:0,y:0,width:1,height:1},(version??0)>=25);
 }
 
-function cpuLight(data:Float32Array,w:number,h:number,rgb:number[],light:Lighting,box:RasterRegion){
+function cpuLight(data:Float32Array,w:number,h:number,rgb:number[],light:Lighting,box:RasterRegion,software:boolean){
  lastBackend='cpu';
- const canvas=cpu??=surface();
+ const canvas=software?(softwareCanvas??=surface()):(cpu??=surface());
  if(canvas.width!==w)canvas.width=w;
  if(canvas.height!==h)canvas.height=h;
- const ctx=canvas.getContext('2d')!;
+ const ctx=canvas.getContext('2d',software?{willReadFrequently:true}:undefined)!;
  if(cpuPixels?.width!==w||cpuPixels.height!==h)cpuPixels=ctx.createImageData(w,h);
  const pixels=cpuPixels.data,exponent=9+33*light.gloss;
+ // Below this cutoff the original specular clamp always returns zero.
+ const wetCutoff=.159999999**(1/exponent);
  const flatSpec=light.specular*Math.min(.60,Math.max(0,.949**exponent-.16)*.69);
- const flatColor=new Uint8ClampedArray([
-  rgb[0]*(1-flatSpec)+flatSpec*255,rgb[1]*(1-flatSpec)+flatSpec*255,rgb[2]*(1-flatSpec)+flatSpec*255,
+ const [red,green,blue]=rgb;
+ const [flatRed,flatGreen,flatBlue]=new Uint8ClampedArray([
+  red*(1-flatSpec)+flatSpec*255,green*(1-flatSpec)+flatSpec*255,blue*(1-flatSpec)+flatSpec*255,
  ]);
  const xWeave=light.weave?Float32Array.from({length:w},(_,x)=>Math.sin((x+box.x)*2.1)*.075):undefined;
  for(let y=0;y<h;y++){
@@ -122,22 +127,31 @@ function cpuLight(data:Float32Array,w:number,h:number,rgb:number[],light:Lightin
    const i=row+x,p=i*4;
    const dx=(data[x===w-1?i:i+1]-data[x===0?i:i-1])*3.6;
    const dy=(data[below+x]-data[above+x])*3.6;
-   if(dx===0&&dy===0&&!xWeave){
-    pixels[p]=flatColor[0];
-    pixels[p+1]=flatColor[1];
-    pixels[p+2]=flatColor[2];
+   if(dx===0&&dy===0){
+    if(xWeave){
+     const grain=Math.max(0,1-data[i]*3)*xWeave[x]*weave;
+     const intensity=(1+grain)*(1-flatSpec),reflection=flatSpec*255;
+     pixels[p]=red*intensity+reflection;
+     pixels[p+1]=green*intensity+reflection;
+     pixels[p+2]=blue*intensity+reflection;
+    }else{
+     pixels[p]=flatRed;
+     pixels[p+1]=flatGreen;
+     pixels[p+2]=flatBlue;
+    }
     pixels[p+3]=255;
     continue;
    }
    const inv=1/Math.sqrt(dx*dx+dy*dy+1),tilt=-(dx*light.nx+dy*light.ny);
    const diffuse=Math.max(-.46,Math.min(.22,(tilt*.60+.80)*inv-.80));
    const grain=xWeave?Math.max(0,1-data[i]*3)*xWeave[x]*weave:0;
-   const wet=Math.max(0,(tilt*.316+.949)*inv)**exponent;
+   const halfVector=(tilt*.316+.949)*inv;
+   const wet=halfVector>wetCutoff?halfVector**exponent:0;
    const spec=light.specular*Math.min(.60,Math.max(0,wet-.16)*.69);
    const intensity=(1+diffuse+grain)*(1-spec),reflection=spec*255;
-   pixels[p]=rgb[0]*intensity+reflection;
-   pixels[p+1]=rgb[1]*intensity+reflection;
-   pixels[p+2]=rgb[2]*intensity+reflection;
+   pixels[p]=red*intensity+reflection;
+   pixels[p+1]=green*intensity+reflection;
+   pixels[p+2]=blue*intensity+reflection;
    pixels[p+3]=255;
   }
  }
@@ -148,10 +162,18 @@ function cpuLight(data:Float32Array,w:number,h:number,rgb:number[],light:Lightin
 export function lightOilV24(relief:HTMLCanvasElement,rgb:number[],s:ImpastoControls,box:RasterRegion,base?:HTMLCanvasElement){
  const {width:w,height:h}=relief;
  const baseContext=base?.getContext('2d');
- const floats=baseContext?(oilHeightTiles(base!)??blankTiles).read(baseContext,box):new Float32Array(w*h);
  const bytes=relief.getContext('2d')!.getImageData(0,0,w,h).data;
- for(let i=0;i<floats.length;i++)floats[i]+=bytes[i*4]/255;
+ const length=w*h;
+ let floats:Float32Array;
+ if(baseContext){
+  floats=(oilHeightTiles(base!)??blankTiles).read(baseContext,box);
+  for(let i=0;i<length;i++)floats[i]+=bytes[i*4]/255;
+ }else{
+  if(!reliefFloats||reliefFloats.length<length)reliefFloats=new Float32Array(length);
+  floats=reliefFloats.subarray(0,length);
+  for(let i=0;i<length;i++)floats[i]=bytes[i*4]/255;
+ }
  const angle=(s.oilLight??-135)*Math.PI/180;
  const light={nx:Math.cos(angle),ny:Math.sin(angle),gloss:s.oilGloss??.55,specular:s.oilSpecular??.48,weave:s.oilCanvas?1:0};
- return gpuLight(floats,w,h,rgb,light,box,(s.impastoVersion??0)>=25)??cpuLight(floats,w,h,rgb,light,box);
+ return gpuLight(floats,w,h,rgb,light,box,(s.impastoVersion??0)>=25)??cpuLight(floats,w,h,rgb,light,box,(s.impastoVersion??0)>=26);
 }
