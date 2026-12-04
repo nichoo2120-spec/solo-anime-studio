@@ -9,9 +9,9 @@ export class OilHeightTiles{
  private readonly tiles:Map<string,Float32Array>;
  constructor(tiles:OilHeightTileData=[]){this.tiles=new Map(tiles);}
  snapshot():OilHeightTileData{return [...this.tiles];}
- read(fallback:CanvasRenderingContext2D,region:RasterRegion){
+ read(fallback:CanvasRenderingContext2D,region:RasterRegion,existing?:ImageData){
   const {x,y,width,height}=region;
-  const bytes=fallback.getImageData(x,y,width,height).data,data=new Float32Array(width*height);
+  const bytes=(existing??fallback.getImageData(x,y,width,height)).data,data=new Float32Array(width*height);
   for(let i=0;i<data.length;i++)data[i]=bytes[i*4]/255*bytes[i*4+3]/255;
   this.each(region,(key,tx,ty,left,top,right,bottom)=>{
    const tile=this.tiles.get(key);

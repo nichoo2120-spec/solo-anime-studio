@@ -20,7 +20,7 @@ import {cacheProjectRasters,restoreProjectRasters} from './projectRasterCache';
 import {canEditStrokeWidth,validWidthPoints,type WidthPoint} from '../core/widthPoints';
 import type {InkFlowControls} from '../core/inkFlow';
 import {LiveBlendWorker,workerBlendEligible,workerOilEligible} from './LiveBlendWorker';
-import {DrawingFrameCache} from './DrawingFrameCache';
+import {DrawingFrameCache,drawingScreenRegion} from './DrawingFrameCache';
 import type {DryBristleControls} from '../core/dryBrush';
 import {NavigationSnapshot} from './NavigationSnapshot';
 import {RasterSceneDisplay} from './RasterSceneDisplay';
@@ -102,6 +102,7 @@ export class StudioEngine {
  selection:Point[]=[];strokeIds:string[]=[];strokePickMode:PickMode='touch';strokeShape:'rectangle'|'lasso'='lasso';strokeScope:'current'|'visible'='current';strokeMode:'select'|'lasso'|'move'|'scale'|'rotate'|'perspective-move'|'perspective'|'freeform'='select';freeformCornerMode:'scale'|'perspective'='scale';areaTransformMode:'freeform'|'move'|'scale'|'rotate'='freeform';private warpQuad?:XY[];vanishingPoint?:{x:number;y:number};pickVanishingPoint=false;private strokeClipboard?:Selectable[];private strokeExact=new Map<string,{source:Project['layers'][number]['operations'];key:string;operations:Project['layers'][number]['operations']}>();private strokePending?:{x:number;y:number;shift:boolean};transform:TransformSettings={dx:0,dy:0,scale:1,angle:0};
  renderer=new LayerRenderer();private scratch=makeCanvas(1920,1080);private stroke?:Stroke;private pickup?:Pickup;private lasso?:Point[];
  private pan?:{x:number;y:number;vx:number;vy:number};private drag?:{x:number;y:number;settings:TransformSettings;kind:'move'|'scale'|'rotate'|'perspective-move'|'perspective';center:{x:number;y:number};anchor?:{x:number;y:number};corner?:number;edge?:number;startQuad?:XY[]};private cursor?:Point&{az?:number;alt?:number};private cursorDirection=0;private navigation?:{x:number;y:number;view:View;alt:boolean;moved:boolean};private rectangleStart?:Point;
+ private oilInputRevision=0;
  private blendWorker=new LiveBlendWorker(()=>this.request());private blendSource?:HTMLCanvasElement;private finalBlendResult?:{stroke:Stroke;base:HTMLCanvasElement;preview:HTMLCanvasElement;done:Promise<HTMLCanvasElement|undefined>;display?:()=>HTMLCanvasElement;canonicalBase?:()=>HTMLCanvasElement;setTarget?:(layer:Layer,p:Project)=>void};
  private finalLayerResult?:{stroke:Stroke;base:HTMLCanvasElement;canvas:HTMLCanvasElement;bounds?:RasterRegion};
  private previewFootprint?:RasterRegion;
@@ -118,6 +119,7 @@ export class StudioEngine {
  getInputState(){this.refreshLiveGeometry();return {gestureId:this.capture?.gestureId,pointerId:this.pointerId,raw:this.stroke?.points.map(p=>({...p})),tip:this.liveTip&&{...this.liveTip},preview:this.liveGeometry?.points.map(p=>({...p})),selection:this.lasso?.map(p=>({...p}))};}
  onTransform:(settings:TransformSettings)=>void=()=>{};onStrokeSelection:(count:number)=>void=()=>{};onStrokeMode:(mode:typeof this.strokeMode)=>void=()=>{};
  constructor(private canvas:HTMLCanvasElement,public store:DocumentStore,private notify:(message:string)=>void){
+  canvas.getContext('2d',{willReadFrequently:true});
   loadPenSettings();
   this.canvasStack={zIndex:canvas.style.zIndex,position:canvas.style.position};if(getComputedStyle(canvas).position==='static')canvas.style.position='relative';canvas.style.zIndex='0';this.navigationHost.setAttribute('aria-hidden','true');Object.assign(this.navigationHost.style,{position:'absolute',inset:'0',overflow:'hidden',pointerEvents:'none',zIndex:'0',display:'none'});Object.assign(this.navigationSurface.style,{position:'absolute',left:'0',top:'0',transformOrigin:'0 0',willChange:'transform'});Object.assign(this.navigationPaper.style,{position:'absolute',left:'0',top:'0',background:'#fff',transformOrigin:'0 0',display:'none'});this.navigationHost.style.background='#20272c';this.navigationHost.append(this.navigationPaper,this.navigationSurface,this.navigationSnapshot.canvas);canvas.parentElement?.insertBefore(this.navigationHost,canvas);
   this.vectors=new VectorController(store,()=>this.brush,()=>this.request(),notify,()=>this.mirrorDrawing);this.smoothing=new SmoothingController(store,()=>this.request(),notify);
@@ -128,7 +130,7 @@ export class StudioEngine {
    return {entries:store.historySize,bytes:raster.totalBytes+view.bytes,budget:raster.budget+view.budget};
   });
   this.onion=new OnionSkinOverlay(canvas.parentElement!,store.getSnapshot(),()=>this.drawing);
-  this.cursorOverlay=document.createElement('canvas');this.cursorOverlay.className='brush-cursor-overlay';canvas.parentElement?.appendChild(this.cursorOverlay);
+  this.cursorOverlay=document.createElement('canvas');this.cursorOverlay.getContext('2d',{willReadFrequently:true});this.cursorOverlay.className='brush-cursor-overlay';canvas.parentElement?.appendChild(this.cursorOverlay);
   this.flipbook=new FlipbookOverlay(canvas.parentElement!,store.getSnapshot(),()=>this.drawing);
   this.blendWorker.warm(); // Load brush modules before the first Mix contact.
   this.lastLayer=store.getSnapshot().activeLayerId;this.lastFrame=store.getSnapshot().animation?.activeFrameId;
@@ -446,14 +448,24 @@ export class StudioEngine {
  rotate(deg:number){const pivot={x:this.width/2,y:this.height/2},p=toProject(pivot,this.view),v={...this.view,rotation:deg*Math.PI/180};const s=toScreen(p,v);this.setView({...v,x:v.x+pivot.x-s.x,y:v.y+pivot.y-s.y});}
  setInput(t:Tool,brush:BrushSettings,preset?:{id:string;name:string}){const next=preset?{...preset}:{id:brush.brushKind??'custom',name:brush.brushKind??'Custom brush'},changed=t!==this.tool,presetChanged=next.id!==this.preset.id||brush.brushKind!==this.brush.brushKind;if((changed||presetChanged&&!this.drawing)&&this.pointerId!==undefined)this.finishGesture(changed?'tool-change':'preset-change');if(this.recorder.recording)this.recorder.event(changed?'tool-change':presetChanged?'preset-change':'brush-settings',{tool:t,preset:next,settings:structuredClone(brush)});if(changed&&t!=='transform'&&(t==='stroke-select'||this.tool==='stroke-select'))this.clearSelection();this.preset=next;this.tool=t;this.canvas.style.cursor='';this.brush=structuredClone(brush);if(t==='brush'&&brush.bbEnabled)warmMixer();if(t==='brush'&&(brush.impastoVersion??0)>=20&&presetChanged){
   const selected=this.brush;
+  if((selected.impastoVersion??0)>=26){
+   // Preparing the contact atlases on selection keeps a cold first tap out
+   // of the texture generator even if the browser has no idle time.
+   oilContact(selected,1);
+   oilContact(selected,1,true);
+   warmOilLighting(selected.impastoVersion);
+   this.blendWorker.warmOil(selected);
+  }
   window.requestIdleCallback(()=>{
    if(this.disposed||(this.brush.impastoVersion??0)<20||this.brush.oilSoftness!==selected.oilSoftness||
       this.brush.oilBristles!==selected.oilBristles||this.drawing)return;
    if((selected.impastoVersion??0)>=24){
-    oilContact(selected,1);
-    oilContact(selected,1,true);
-    warmOilLighting(selected.impastoVersion);
-    this.blendWorker.warmOil(selected);
+    if((selected.impastoVersion??0)<26){
+     oilContact(selected,1);
+     oilContact(selected,1,true);
+     warmOilLighting(selected.impastoVersion);
+     this.blendWorker.warmOil(selected);
+    }
     const project=this.store.getSnapshot();
     const layer=project.layers.find(l=>l.id===project.activeLayerId);
     if(layer&&!this.renderer.hasPendingLayerResult()&&!layer.operations.length)this.renderer.get(layer,project);
@@ -715,11 +727,15 @@ export class StudioEngine {
   if(this.strokePending){const now=this.point(e),start=this.strokePending;if(Math.hypot(now.x-start.x,now.y-start.y)*this.view.zoom>3){if(this.strokeMode==='lasso'||this.strokeShape==='lasso'){if(!this.lasso)this.lasso=[{x:start.x,y:start.y,p:1}];appendPath(this.lasso,now);}else this.lasso=rectangle({x:start.x,y:start.y,p:1},now);this.request();}return;}
   if(this.vectors.drawing){this.acceptVectorMovement(e);return;}
   if(!this.drawing){this.paintCursor();return;}this.consume(e);
-  if((this.stroke?.impastoVersion??0)>=5)this.paintCursor();
+  // Queue tablet samples immediately. The next display frame paints the cursor.
+  if(this.stroke && (this.stroke.impastoVersion??0)>=26 && !this.initialPressurePending &&
+     !this.strokeMirror && this.blendSource && this.blendWorker.matches(this.stroke,this.blendSource)){
+   this.blendWorker.submit(this.stroke,this.oilInputRevision);
+  }
   this.request();
  };
  private consume(e:PointerEvent,canceled=false){this.performance.input();const started=this.performance.enabled?performance.now():0;try{this.consumeInput(e,canceled);}finally{if(this.performance.enabled)this.performance.record('inputBatchMs',performance.now()-started);}}
- private consumeInput(e:PointerEvent,canceled=false){const capture=this.capture;if(!capture)return;const oil=(this.stroke?.impastoVersion??0)>=5;const batch=capture.batch(e,!canceled&&!(oil&&e.pointerType==='pen'&&e.type==='pointerup'&&e.pressure===0),oil);if(capture.replaying){this.geometricDuplicates=0;this.sampleTime=capture.started;if(this.stroke){this.stroke.points=[{...this.stroke.points[0],p:capture.first.pointerType==='pen'?mapPenPressure(capture.first.pressure):1}];this.initialPressurePending=this.pressureRequested&&capture.first.pointerType==='pen'&&!(Number.isFinite(capture.first.pressure)&&capture.first.pressure>0);this.stroke.pressure=this.pressureRequested&&capture.first.pointerType==='pen';}if(this.lasso)this.lasso=[this.lasso[0]];}const rect=this.canvas.getBoundingClientRect();for(const event of batch){const p=this.point(event,rect);if(this.lasso){if(this.rectangleStart)this.lasso=rectangle(this.rectangleStart,p);else{const n=this.lasso.length;appendPath(this.lasso,p);if(n===this.lasso.length)this.geometricDuplicates++;}}if(this.stroke){if(process.env.NODE_ENV!=='production'&&event.pointerType==='pen')window.dispatchEvent(new CustomEvent('solo-pen-pressure',{detail:event.pressure}));if(this.initialPressurePending&&event.pointerType==='pen'&&Number.isFinite(event.pressure)&&event.pressure>0){for(const point of this.stroke.points)point.p=p.p;this.initialPressurePending=false;}const last=this.stroke.points.at(-1)!;if(event.pointerType==='pen'&&!event.pressure)p.p=last.p;if(((this.stroke.dryBristleVersion===1||this.stroke.dryBristleVersion===2||this.stroke.dryBristleVersion===3)||this.stroke.coloringEngine===1||this.stroke.watercolorMaterialVersion===2||this.stroke.watercolorEngine===1)&&!this.stroke.velocityTaper){p.v=watercolorVelocity(Math.hypot(p.x-last.x,p.y-last.y)*this.view.zoom,event.timeStamp-this.sampleTime,last.v??.65);}if(this.stroke.velocityTaper){const d=Math.hypot(p.x-last.x,p.y-last.y);p.v=d?velocityWidth(d,event.timeStamp-this.sampleTime,last.v):last.v??1;}this.sampleTime=Math.max(this.sampleTime,event.timeStamp);const n=this.stroke.points.length;appendPath(this.stroke.points,p);if(n===this.stroke.points.length)this.geometricDuplicates++;this.strokeDirty=true;}}if(this.stroke){this.pickup?.update(this.stroke,capture.replaying);this.geometryDirty=true;if(this.diagnostics.enabled&&this.diagnostics.perEventGeometry){this.refreshLiveGeometry();this.diagnostics.observeLive(this.liveTip);}} }
+ private consumeInput(e:PointerEvent,canceled=false){const capture=this.capture;if(!capture)return;const oil=(this.stroke?.impastoVersion??0)>=5;const batch=capture.batch(e,!canceled&&!(oil&&e.pointerType==='pen'&&e.type==='pointerup'&&e.pressure===0),oil);if(!batch.length)return;if(oil)this.oilInputRevision++;if(capture.replaying){this.geometricDuplicates=0;this.sampleTime=capture.started;if(this.stroke){this.stroke.points=[{...this.stroke.points[0],p:capture.first.pointerType==='pen'?mapPenPressure(capture.first.pressure):1}];this.initialPressurePending=this.pressureRequested&&capture.first.pointerType==='pen'&&!(Number.isFinite(capture.first.pressure)&&capture.first.pressure>0);this.stroke.pressure=this.pressureRequested&&capture.first.pointerType==='pen';}if(this.lasso)this.lasso=[this.lasso[0]];}const rect=this.canvas.getBoundingClientRect();for(const event of batch){const p=this.point(event,rect);if(this.lasso){if(this.rectangleStart)this.lasso=rectangle(this.rectangleStart,p);else{const n=this.lasso.length;appendPath(this.lasso,p);if(n===this.lasso.length)this.geometricDuplicates++;}}if(this.stroke){if(process.env.NODE_ENV!=='production'&&event.pointerType==='pen')window.dispatchEvent(new CustomEvent('solo-pen-pressure',{detail:event.pressure}));if(this.initialPressurePending&&event.pointerType==='pen'&&Number.isFinite(event.pressure)&&event.pressure>0){for(const point of this.stroke.points)point.p=p.p;this.initialPressurePending=false;}const last=this.stroke.points.at(-1)!;if(event.pointerType==='pen'&&!event.pressure)p.p=last.p;if(((this.stroke.dryBristleVersion===1||this.stroke.dryBristleVersion===2||this.stroke.dryBristleVersion===3)||this.stroke.coloringEngine===1||this.stroke.watercolorMaterialVersion===2||this.stroke.watercolorEngine===1)&&!this.stroke.velocityTaper){p.v=watercolorVelocity(Math.hypot(p.x-last.x,p.y-last.y)*this.view.zoom,event.timeStamp-this.sampleTime,last.v??.65);}if(this.stroke.velocityTaper){const d=Math.hypot(p.x-last.x,p.y-last.y);p.v=d?velocityWidth(d,event.timeStamp-this.sampleTime,last.v):last.v??1;}this.sampleTime=Math.max(this.sampleTime,event.timeStamp);const n=this.stroke.points.length;appendPath(this.stroke.points,p);if(n===this.stroke.points.length)this.geometricDuplicates++;this.strokeDirty=true;}}if(this.stroke){this.pickup?.update(this.stroke,capture.replaying);this.geometryDirty=true;if(this.diagnostics.enabled&&this.diagnostics.perEventGeometry){this.refreshLiveGeometry();this.diagnostics.observeLive(this.liveTip);}} }
  private up=(e:PointerEvent)=>{
   if(e.pointerId!==this.pointerId||e.timeStamp<(this.capture?.started??0))return;if(this.mirrorPivotDrag){this.setMirrorPivot(this.point(e));this.mirrorPivotDrag=false;this.diagnostics.finish('mirror-pivot');this.recorder.event('mirror-pivot',{pivot:this.mirrorDrawing.pivot});this.releaseCapture();this.onMirrorChange();this.request();return;}if(e.pointerType==='pen'&&(e.buttons&1)!==0&&e.button!==0){if(this.vectors.drawing)this.acceptVectorMovement(e);else this.consume(e);this.request();this.recorder.event('barrel-release',{pointerId:e.pointerId,buttons:e.buttons,button:e.button});return;}if(this.vectors.drawing)this.acceptVectorMovement(e);else this.consume(e);if(this.drag)this.move(e);
   if(this.stroke?.impastoVersion)this.cursor=(this.stroke.impastoVersion??0)>=5&&e.pointerType==='pen'?this.stroke.points.at(-1):this.point(e);
@@ -814,10 +830,16 @@ export class StudioEngine {
   // full-project redraw. First-frame startup still renders normally.
   const blendDirty=workingBlend?this.blendWorker.takeRegion(denseStroke!)??{x:0,y:0,width:0,height:0}:undefined;
   const previous=this.lastExactFrame;
-  const exactStart=denseStroke?.inkEdgeVersion===1&&!!previous?.exact&&!previous.extra&&previous.p===p&&previous.revision===this.renderer.displayRevision&&previous.W===W&&previous.H===H&&previous.dpr===dpr&&previous.x===this.view.x&&previous.y===this.view.y&&previous.zoom===this.view.zoom&&previous.rotation===this.view.rotation;
-  const changedFrame=cachedDrawing?this.drawingFrames.begin({project:p,renderer:this.renderer,revision:this.renderer.displayRevision,target:this.strokeTarget!.layer,width:W,height:H,dpr,view:this.view},denseStroke!,this.liveGeometry!,blendDirty??(livePainted?this.liveRaster.lastRegion:undefined),exactStart):undefined;
+  const exactStart=(denseStroke?.inkEdgeVersion===1||(denseStroke?.impastoVersion??0)>=26)&&!!previous?.exact&&!previous.extra&&previous.p===p&&previous.revision===this.renderer.displayRevision&&previous.W===W&&previous.H===H&&previous.dpr===dpr&&previous.x===this.view.x&&previous.y===this.view.y&&previous.zoom===this.view.zoom&&previous.rotation===this.view.rotation;
+  // An empty page has no layer pixels to snapshot or copy back before an oil
+  // contact. The normal page fill below restores the dirty area directly.
+  const blankOilPage=(denseStroke?.impastoVersion??0)>=26&&!world&&p.layers.every(l=>!l.visible||!l.operations.length);
+  const firstOilRegion=exactStart&&blankOilPage&&denseStroke?.points.length===1
+   ?strokeRasterBounds(denseStroke,p.width,p.height):undefined;
+  const changedFrame=cachedDrawing?this.drawingFrames.begin({project:p,renderer:this.renderer,revision:this.renderer.displayRevision,target:this.strokeTarget!.layer,width:W,height:H,dpr,view:this.view},denseStroke!,this.liveGeometry!,blendDirty??firstOilRegion??(livePainted?this.liveRaster.lastRegion:undefined),exactStart)
+   ??(firstOilRegion?drawingScreenRegion(firstOilRegion,this.view,dpr,W,H):undefined):undefined;
   if(workingBlend&&changedFrame&&!blendDirty?.width&&!this.busy&&!this.renderer.hasPendingLayerResult()){
-   this.blendWorker.submit(denseStroke!,denseStroke!.nativeMixVersion!==undefined?denseStroke!.points.length:this.liveGeometry);
+   this.blendWorker.submit(denseStroke!,(denseStroke!.impastoVersion??0)>=26?this.oilInputRevision:denseStroke!.nativeMixVersion!==undefined?denseStroke!.points.length:this.liveGeometry);
    this.drawingFrames.finish(denseStroke!,this.liveGeometry!);
    this.paintCursor();
    return;
@@ -842,7 +864,7 @@ export class StudioEngine {
   ctx.save();ctx.resetTransform();if(dirtyFrame)ctx.clearRect(dirtyFrame.x,dirtyFrame.y,dirtyFrame.width,dirtyFrame.height);else ctx.clearRect(0,0,W,H);ctx.restore();
   if(world){ctx.fillStyle='#fff';ctx.fillRect(0,0,this.width,this.height);}
   else if(!navigationActive){ctx.save();ctx.translate(this.view.x,this.view.y);ctx.rotate(this.view.rotation);ctx.scale(this.view.zoom,this.view.zoom);ctx.fillStyle='#fff';ctx.fillRect(0,0,p.width,p.height);ctx.restore();}
-  const cachedBelow=cachedDrawing?this.drawingFrames.restore(ctx,dirtyFrame):undefined;
+  const cachedBelow=cachedDrawing&&!blankOilPage?this.drawingFrames.restore(ctx,dirtyFrame):undefined;
   // v0.5.162: exact main-thread snapshot of the bottom raster group (see EditingSceneSnapshot).
   const snapshotKey=pageVisible&&!cachedBelow&&!navigationActive&&!this.viewMoving&&!this.viewRefining&&!this.selection.length&&!this.strokeIds.length&&!this.smoothing.previewLayer&&!this.vectors.drawing?this.editingSnapshot.group(p,this.renderer,W,H,dpr,this.view,denseStroke?this.strokeTarget?.layer:p.activeLayerId):undefined;
   const snapshotGroup=snapshotKey?this.editingSnapshot.restore(ctx,snapshotKey,dirtyFrame):undefined;
@@ -860,7 +882,7 @@ export class StudioEngine {
   ctx.imageSmoothingQuality=this.viewMoving||this.viewRefining?'low':'high';
   const rasterGroup=cachedBelow??navigationGroup??snapshotGroup??(snapshotPreview?new Set(p.layers.map(l=>l.id)):(pageVisible&&!this.selection.length&&!this.strokeIds.length&&!this.smoothing.previewLayer&&!this.vectors.drawing?this.rasterScene.paint(ctx,p,this.renderer,denseStroke?this.strokeTarget?.layer:undefined):undefined));
   const snapshotTop=snapshotPending?snapshotKey!.layers[snapshotKey!.layers.length-1].id:undefined;let snapshotPassed=false;
-  for(const l of [...p.layers].reverse()){if(snapshotPending&&snapshotPassed){this.editingSnapshot.capture(ctx,snapshotKey!);snapshotPending=false;}if(l.id===snapshotTop)snapshotPassed=true;if(!pageVisible||!l.visible||rasterGroup?.has(l.id))continue;if(cachedDrawing&&l.id===this.strokeTarget!.layer)this.drawingFrames.capture(ctx);ctx.globalCompositeOperation=blendOperation(l.blend);let displayed=this.smoothing.previewLayer?.id===l.id?this.smoothing.previewLayer:this.vectors.layerPreview(l);if(l.kind==='vector'&&l.id===p.activeLayerId&&this.selection.length&&!this.strokeIds.length)displayed=this.vectors.transformedLayer(l,this.selection,this.matrix());// Empty layers contribute no pixels. Avoid repeatedly scaling full-size blank
+  for(const l of [...p.layers].reverse()){if(snapshotPending&&snapshotPassed){this.editingSnapshot.capture(ctx,snapshotKey!);snapshotPending=false;}if(l.id===snapshotTop)snapshotPassed=true;if(!pageVisible||!l.visible||rasterGroup?.has(l.id))continue;if(cachedDrawing&&!blankOilPage&&l.id===this.strokeTarget!.layer)this.drawingFrames.capture(ctx);ctx.globalCompositeOperation=blendOperation(l.blend);let displayed=this.smoothing.previewLayer?.id===l.id?this.smoothing.previewLayer:this.vectors.layerPreview(l);if(l.kind==='vector'&&l.id===p.activeLayerId&&this.selection.length&&!this.strokeIds.length)displayed=this.vectors.transformedLayer(l,this.selection,this.matrix());// Empty layers contribute no pixels. Avoid repeatedly scaling full-size blank
    // bitmaps while a brush is active, especially below 100% zoom.
    if(!displayed.operations.length&&!(denseStroke&&l.id===this.strokeTarget?.layer)&&!(l.id===p.activeLayerId&&this.selection.length))continue;
    if(l.kind==='vector'){ctx.globalAlpha=l.opacity;if(!selectionStable&&displayed.operations.some(o=>selectedStrokeIds.has(o.id))){const ids=selectedStrokeIds,h=this.projectiveMatrix(),m=this.matrix();paintVectorLayer(ctx,{...displayed,opacity:1,operations:displayed.operations.map(o=>!ids.has(o.id)||o.kind!=='vector'?o:h?projectiveVector(o,h):transformVector(o,m))});}else if(displayed.operations.every(o=>o.kind==='vector'&&!o.inShot&&!o.inPreviousStage)){
@@ -874,8 +896,18 @@ export class StudioEngine {
    if(!(denseStroke&&l.id===this.strokeTarget?.layer&&this.initialPressurePending&&denseStroke.points.length===1)&&!this.mirrorDrawing.enabled&&(selectionStable||!displayed.operations.some(o=>selectedStrokeIds.has(o.id)))&&!(l.id===p.activeLayerId&&this.selection.length&&!selectionStable)&&this.inkDisplay.paint(ctx,displayed,p,denseStroke&&l.id===this.strokeTarget?.layer?denseStroke:undefined,denseStroke&&l.id===this.strokeTarget?.layer?this.liveGeometry:undefined,this.renderer,dirtyFrame)){if(cachedDrawing||warmDrawing)this.drawingFrames.rememberInk(l.id,this.inkDisplay.cachedSurface(l.id));continue;}
    let c=this.renderer.getDisplay(displayed,p);
    if(!selectionStable&&displayed.operations.some(o=>selectedStrokeIds.has(o.id))){ctx.globalAlpha=l.opacity;ctx.drawImage(this.exactStrokePreview(displayed,p),0,0);continue;}
-   const workerPreview=denseStroke&&!(workerOilEligible(denseStroke)&&this.initialPressurePending)&&l.id===this.strokeTarget?.layer&&!this.strokeMirror&&workerBlendEligible(denseStroke)?this.blendWorker.preview(denseStroke,c,denseStroke.nativeMixVersion!==undefined?denseStroke.points.length:this.liveGeometry,displayed.operations.some(op=>op.kind==='stroke'&&displayCleanInk(op)),!workerOilEligible(denseStroke)&&displayed.operations.some(op=>op.kind==='stroke'&&displayCleanInk(op))?this.inkDisplay.mixBaseline(ctx,displayed,p,this.renderer):undefined,()=>this.oilMaterialFor(denseStroke,displayed,p),displayed.operations.length===0,{layer:displayed,project:p}):undefined;
-   if(workerPreview){this.blendSource=c;c=workerPreview;}else if(denseStroke?l.id===this.strokeTarget?.layer:l.id===p.activeLayerId&&this.selection.length&&!selectionStable){const preview=this.previewSurface;if(preview.width!==p.width){preview.width=p.width;this.previewStrokeId='';this.previewRestore=undefined;}if(preview.height!==p.height){preview.height=p.height;this.previewStrokeId='';this.previewRestore=undefined;}const pc=preview.getContext('2d')!,samePreview=denseStroke&&this.previewStrokeId===denseStroke.id&&this.previewBase===c&&this.previewBaseOperations===displayed.operations;
+   const workerPreview=denseStroke&&!(workerOilEligible(denseStroke)&&this.initialPressurePending)&&l.id===this.strokeTarget?.layer&&!this.strokeMirror&&workerBlendEligible(denseStroke)?this.blendWorker.preview(denseStroke,c,(denseStroke.impastoVersion??0)>=26?this.oilInputRevision:denseStroke.nativeMixVersion!==undefined?denseStroke.points.length:this.liveGeometry,displayed.operations.some(op=>op.kind==='stroke'&&displayCleanInk(op)),!workerOilEligible(denseStroke)&&displayed.operations.some(op=>op.kind==='stroke'&&displayCleanInk(op))?this.inkDisplay.mixBaseline(ctx,displayed,p,this.renderer):undefined,()=>this.oilMaterialFor(denseStroke,displayed,p),displayed.operations.length===0,{layer:displayed,project:p}):undefined;
+   if(workerPreview){
+    this.blendSource=c;c=workerPreview;
+    const contact=denseStroke&&this.blendWorker.initialOilContact(denseStroke);
+    if(contact){
+     ctx.globalAlpha=l.opacity;
+     if(displayed.operations.length)ctx.drawImage(c,0,0);
+     ctx.drawImage(contact.canvas,contact.bounds.x,contact.bounds.y);
+     blendTiming.finish();
+     continue;
+    }
+   }else if(denseStroke?l.id===this.strokeTarget?.layer:l.id===p.activeLayerId&&this.selection.length&&!selectionStable){const preview=this.previewSurface;if(preview.width!==p.width){preview.width=p.width;this.previewStrokeId='';this.previewRestore=undefined;}if(preview.height!==p.height){preview.height=p.height;this.previewStrokeId='';this.previewRestore=undefined;}const pc=preview.getContext('2d')!,samePreview=denseStroke&&this.previewStrokeId===denseStroke.id&&this.previewBase===c&&this.previewBaseOperations===displayed.operations;
     const bounds=denseStroke&&this.liveGeometry?this.pigmentPreviewBounds(denseStroke,p,this.liveGeometry):undefined,restore=this.previewRestore;
     const dirty=samePreview&&livePainted&&!this.strokeMirror&&(denseStroke?.brushBlendVersion??0)<10?this.liveRaster.lastRegion:
      bounds&&restore?.base===c&&restore.operations===displayed.operations?this.previewUnion(restore.bounds,bounds):undefined;

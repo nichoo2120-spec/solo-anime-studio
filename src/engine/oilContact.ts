@@ -21,26 +21,44 @@ function ease(v: number) {
 
 const cache = new Map<string, HTMLCanvasElement>();
 const sweptContacts = new Map<string, HTMLCanvasElement>();
+const contactBounds=new WeakMap<HTMLCanvasElement,{left:number;top:number;right:number;bottom:number}>();
 
-function sweptContact(softness:number,loaded:boolean){
- const key=[softness,loaded].join(':');
+export function oilContactBounds(s:ImpastoControls){
+ const atlas=oilContact(s,1);
+ return contactBounds.get(atlas);
+}
+
+function sweptContact(softness:number,loaded:boolean,cpu:boolean){
+ const key=[softness,loaded,cpu].join(':');
  const hit=sweptContacts.get(key);
  if(hit)return hit;
  const canvas=Object.assign(document.createElement('canvas'),{width:256,height:256});
- const ctx=canvas.getContext('2d')!;
+ const ctx=canvas.getContext('2d',cpu?{willReadFrequently:true}:undefined)!;
  ctx.scale(2,2);
  if(softness>0)ctx.filter=`blur(${softness*1.9}px)`;
  ctx.fillStyle='#fff';
  ctx.fill(loaded?loadedOilContactPath():flatOilContactPath());
  ctx.resetTransform();
  ctx.filter='none';
+ if(cpu){
+  const {width,height}=canvas,alpha=ctx.getImageData(0,0,width,height).data;
+  let left=width,top=height,right=0,bottom=0;
+  for(let y=0;y<height;y++)for(let x=0;x<width;x++)if(alpha[(y*width+x)*4+3]){
+   left=Math.min(left,x);top=Math.min(top,y);right=Math.max(right,x+1);bottom=Math.max(bottom,y+1);
+  }
+  // Include a source texel for bilinear sampling near the contact boundary.
+  contactBounds.set(canvas,{
+   left:2*(left-1)/width-1,top:2*(top-1)/height-1,
+   right:2*(right+1)/width-1,bottom:2*(bottom+1)/height-1,
+  });
+ }
  if(sweptContacts.size>=16)sweptContacts.delete(sweptContacts.keys().next().value!);
  sweptContacts.set(key,canvas);
  return canvas;
 }
 
 export function oilContact(s: ImpastoControls, pressure: number, heightOnly = false): HTMLCanvasElement {
-  if((s.impastoVersion??0)>=21&&!heightOnly)return sweptContact(s.oilSoftness??.2,(s.impastoVersion??0)>=24);
+  if((s.impastoVersion??0)>=21&&!heightOnly)return sweptContact(s.oilSoftness??.2,(s.impastoVersion??0)>=24,(s.impastoVersion??0)>=26);
   const flatOil = (s.impastoVersion ?? 0) >= 20;
   const loaded=(s.impastoVersion??0)>=24;
   const tip = s.oilTip ?? 'filbert', profile = flatOil && !loaded ? flatOilProfile : profiles[tip];
@@ -53,11 +71,11 @@ export function oilContact(s: ImpastoControls, pressure: number, heightOnly = fa
   const silhouette = (s.impastoVersion ?? 0) >= 10 ? oilSilhouette(tip, flat, size, flatOil,loaded) : undefined;
   const softEdge = (s.impastoVersion ?? 0) >= 13;
   const raisedLip = (s.impastoVersion === 16 || smooth && (tip === 'bristle' || tip === 'flat')) && heightOnly;
-  const key = [tip, softness, strength, dry, heightOnly, irregular, !!silhouette, flat, softEdge, raisedLip, smooth, flatOil,loaded].join(':');
+  const key = [tip, softness, strength, dry, heightOnly, irregular, !!silhouette, flat, softEdge, raisedLip, smooth, flatOil,loaded,(s.impastoVersion??0)>=26].join(':');
   const hit = cache.get(key);
   if (hit) return hit;
   const canvas = Object.assign(document.createElement('canvas'), { width: size, height: size });
-  const ctx = canvas.getContext('2d')!;
+  const ctx = canvas.getContext('2d',(s.impastoVersion??0)>=26?{willReadFrequently:true}:undefined)!;
   const pixels = ctx.createImageData(size, size);
   const axial = Array.from({ length: size }, (_, y) => Math.abs((y + .5) * 2 / size - 1) ** profile.exponent);
   const tipEnds = irregular ? Array.from({ length: size }, (_, y) => Math.abs((y + .5) * 2 / size - 1) ** 2.4) : undefined;
@@ -175,7 +193,9 @@ export function sweepOilHeight(ctx: CanvasRenderingContext2D, s: ImpastoControls
     ctx.restore();
     return;
   }
-  ctx.globalCompositeOperation = 'lighten';
+  // A single grayscale stamp over black needs no MAX blend. Source-over
+  // gives the same relief and keeps the ordinary Canvas stamping fast path.
+  ctx.globalCompositeOperation = (s.impastoVersion??0)>=26&&dabs.length===1?'source-over':'lighten';
   const continuous=s.impastoVersion===20&&dabs.length>2&&!s.oilCanvas;
   if(continuous){
     ctx.globalCompositeOperation='source-over';

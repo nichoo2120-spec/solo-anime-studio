@@ -57,7 +57,7 @@ test('Sketch Painting shows each finished stroke while the next exact result is 
    let holdFirst=true;
    worker.receive=(reply:Parameters<typeof receive>[0])=>{
     const job=worker.job;
-    if(reply.bitmap&&job&&(holdFirst&&job.pointCount>=7||holdIds.has(job.id))){
+    if((reply.bitmap||reply.oilPixels)&&job&&(holdFirst&&job.pointCount>=7||holdIds.has(job.id))){
      heldPointCount=job.pointCount;packet=reply;return;
     }
     receive(reply);

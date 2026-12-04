@@ -30,12 +30,12 @@ function settleDeposit(from:number,to:number,incoming:Float32Array,original:Floa
 /** Transfer height from each loaded source pixel into the footprint ahead of it. */
 export function dragOilRelief(s: Stroke, box: RasterRegion, dabs: StampDab[],
                               mask: CanvasRenderingContext2D, height: HTMLCanvasElement,
-                              pigment?: HTMLCanvasElement, target?: CanvasRenderingContext2D, unlit = false) {
+                              pigment?: HTMLCanvasElement, target?: CanvasRenderingContext2D, unlit = false, pickupMask?: ImageData) {
  const {x,y,width:w,height:h} = box;
- const amount = mask.getImageData(0,0,w,h).data;
+ const amount = (pickupMask??mask.getImageData(0,0,w,h)).data;
  const ctx=height.getContext('2d')!,relief=ctx.getImageData(x,y,w,h);
  const tiles=(s.impastoVersion??0)>=24?oilHeightTiles(height):undefined;
- const high=tiles?.read(ctx,box),limit=high?765:255;
+ const high=tiles?.read(ctx,box,relief),limit=high?765:255;
  const size = w*h;
  const original = new Float32Array(size);
  let hasMaterial = false;

@@ -1,4 +1,5 @@
 import {oilDragHeading} from './oilMotion';
+import {oilContactBounds} from './oilContact';
 import {SweptOil} from './sweptOil';
 import {oilNib,shadeImpasto} from './impasto';
 import {carriedOilPigment} from './oilPigment';
@@ -141,6 +142,9 @@ function depositLoad(s:Stroke,dab:StampDab){
 }
 let oilFootprintMask:HTMLCanvasElement|undefined;
 let oilBristleMask:HTMLCanvasElement|undefined;
+let currentOilStamp:HTMLCanvasElement|undefined;
+let currentOilFootprint:HTMLCanvasElement|undefined;
+let currentOilBristles:HTMLCanvasElement|undefined;
 let pickupMask:HTMLCanvasElement|undefined;
 let proportionalMask:HTMLCanvasElement|undefined;
 let flattenSurface:HTMLCanvasElement|undefined;
@@ -159,7 +163,7 @@ function oilPickupDabs(s:Stroke,dabs:StampDab[],wet:number){
  return dabs.map(d=>({...d,level:d.level*oilDabCoverage((1-(d.paintLoad??1))*transfer,s.tipSpacing??.055)}));
 }
 const liftNibs=new WeakMap<HTMLCanvasElement,Map<number,HTMLCanvasElement>>();
-function drawOilPickupMask(mask:CanvasRenderingContext2D,s:Stroke,dabs:StampDab[],x:number,y:number){
+function drawOilPickupMask(mask:CanvasRenderingContext2D,s:Stroke,dabs:StampDab[],x:number,y:number,pixelsOnly=false){
  const {width,height}=mask.canvas;
  if((s.impastoVersion??0)<13){
   mask.clearRect(0,0,width,height);
@@ -201,7 +205,8 @@ function drawOilPickupMask(mask:CanvasRenderingContext2D,s:Stroke,dabs:StampDab[
   pixels.data[i+3]=pixels.data[i];
   pixels.data[i]=pixels.data[i+1]=pixels.data[i+2]=255;
  }
- mask.putImageData(pixels,0,0);
+ if(!pixelsOnly)mask.putImageData(pixels,0,0);
+ return pixels;
 }
 export function transportOilHeight(s:Stroke,g:ReturnType<typeof strokeGeometry>,box:RasterRegion,
  height:HTMLCanvasElement,pigment?:HTMLCanvasElement,target?:CanvasRenderingContext2D,unlit=false){
@@ -214,8 +219,8 @@ export function transportOilHeight(s:Stroke,g:ReturnType<typeof strokeGeometry>,
  const rows=Math.min(box.y+box.height,tight.y+tight.height)-y;
  if(width<=0||rows<=0)return false;
  const mask=oilPickupContext(s,width,rows);
- drawOilPickupMask(mask,s,dabs,x,y);
- return dragOilRelief(s,{x,y,width,height:rows},dabs,mask,height,pigment,target,unlit);
+ const amount=drawOilPickupMask(mask,s,dabs,x,y,true);
+ return dragOilRelief(s,{x,y,width,height:rows},dabs,mask,height,pigment,target,unlit,amount);
 }
 export function flattenOilHeight(ctx:CanvasRenderingContext2D,s:Stroke,g:ReturnType<typeof strokeGeometry>,box:RasterRegion){
  if(!box.width||!box.height||!s.stampTip||s.transform||s.perspective)return;
@@ -311,6 +316,20 @@ export function stampBounds(s:Stroke,width:number,height:number,g:ReturnType<typ
  // surface origin changes. Mouse marks retain their original raster bounds.
  const tightOilBounds=(s.impastoVersion??0)>=20||s.impastoVersion===5||(s.impastoVersion??0)>=6&&s.pressure===true;
  if(tightOilBounds&&plan&&!s.dbTip&&!s.stampTexture){
+  if((s.impastoVersion??0)>=26&&plan.dabs.length===1){
+   const tip=oilContactBounds(s);
+   if(tip){
+    const {x,y,rx,ry,angle}=plan.dabs[0],cos=Math.cos(angle),sin=Math.sin(angle);
+    const corners=[tip.left,tip.right].flatMap(u=>[tip.top,tip.bottom].map(v=>({
+     x:x+u*rx*cos-v*ry*sin,y:y+u*rx*sin+v*ry*cos,
+    })));
+    const left=Math.max(0,Math.floor(Math.min(...corners.map(p=>p.x)))-5);
+    const top=Math.max(0,Math.floor(Math.min(...corners.map(p=>p.y)))-5);
+    const right=Math.min(width,Math.ceil(Math.max(...corners.map(p=>p.x)))+5);
+    const bottom=Math.min(height,Math.ceil(Math.max(...corners.map(p=>p.y)))+5);
+    return {x:left,y:top,width:Math.max(0,right-left),height:Math.max(0,bottom-top)};
+   }
+  }
   const paintOnly=(s.impastoVersion??0)>=21&&plan.dabs.length>3&&
    (!oilUsesPressureLoad(s)||!s.oilPickup||plan.dabs.every(d=>(d.paintLoad??1)===1));
   return oilDabBounds(s,plan.dabs,width,height,paintOnly?.81:1);
@@ -374,25 +393,41 @@ export function drawStampStroke(ctx:CanvasRenderingContext2D,s:Stroke,g:ReturnTy
  const box={x:x0,y:y0,width:Math.max(0,x1-x0),height:Math.max(0,y1-y0)};
  if(!box.width||!box.height||!s.stampTip)return undefined;
  const plan=prepared??stampPlan(s,g),dabs=clip&&!s.impastoVersion?plan.dabs.filter(d=>touches(d,box)):plan.dabs,dual=clip&&!s.impastoVersion?plan.dual.filter(d=>touches(d,box)):plan.dual;
- const A=surfaceA=fit(surfaceA,box.width,box.height),ac=A.getContext('2d',{willReadFrequently:!!s.dbTip})!;ac.clearRect(0,0,box.width,box.height);
+ const currentOil=(s.impastoVersion??0)>=26;
+ const A=currentOil
+  ?currentOilStamp=fit(currentOilStamp,box.width,box.height)
+  :surfaceA=fit(surfaceA,box.width,box.height);
+ const ac=A.getContext('2d',{willReadFrequently:currentOil||!!s.dbTip})!;
+ ac.clearRect(0,0,box.width,box.height);
  const pressureDeposit=(deposit||heightOnly)&&oilUsesPressureLoad(s);
  const dryBristles=(s.impastoVersion??0)>=23&&pressureDeposit&&dabs.length>1;
- const coverage=pressureDeposit?dabs.map(d=>({...d,level:dryBristles
-  ?d.level*Number(depositLoad(s,d)>0)
-  :d.level*oilDabCoverage(depositLoad(s,d),(s.impastoVersion??0)>=13?stampSpacing(s):s.tipSpacing??.055)})):dabs;
+ const coverage=pressureDeposit?dabs.map(d=>{
+  const load=depositLoad(s,d);
+  if(dryBristles)return {...d,level:d.level*Number(load>0)};
+  const deposited=oilDabCoverage(load,(s.impastoVersion??0)>=13?stampSpacing(s):s.tipSpacing??.055);
+  // A lone dab at contact uses a little more coverage than spaced dabs.
+  // Without it the lightest part of the load curve rounds to zero alpha.
+  const contact=(s.impastoVersion??0)>=27&&dabs.length===1?load*.30*(1-load)**2:0;
+  return {...d,level:d.level*Math.max(deposited,contact)};
+ }):dabs;
  if((s.impastoVersion??0)>=21&&!s.dbTip&&!coverage.some(d=>d.level>0))return box;
  const swept=(s.impastoVersion??0)>=21&&(dabs.length>3||dryBristles)
   ?new SweptOil(dabs,box,(s.impastoVersion??0)>=22,(s.impastoVersion??0)>=23?s.size*.5:undefined):undefined;
  if((s.impastoVersion??0)<24||!swept||s.dbTip)stamp(ac,coverage,s.stampTip,s.stampHardness??.7,s.stampTexture??0,box.x,box.y,undefined,undefined,s.impastoVersion?s:undefined);
  if(swept){
-  const footprint=oilFootprintMask=fit(oilFootprintMask,box.width,box.height);
-  const coverage=footprint.getContext('2d')!;
+  const footprint=currentOil
+   ?currentOilFootprint=fit(currentOilFootprint,box.width,box.height)
+   :oilFootprintMask=fit(oilFootprintMask,box.width,box.height);
+  const coverage=footprint.getContext('2d',{willReadFrequently:currentOil})!;
   coverage.clearRect(0,0,box.width,box.height);
   coverage.fill(swept.footprint());
   swept.chipEnds(coverage);
   const lanes=dryBristles?swept.dryLanes():undefined;
   if(lanes){
-   const bristles=oilBristleMask=fit(oilBristleMask,box.width,box.height),mask=bristles.getContext('2d')!;
+   const bristles=currentOil
+    ?currentOilBristles=fit(currentOilBristles,box.width,box.height)
+    :oilBristleMask=fit(oilBristleMask,box.width,box.height);
+   const mask=bristles.getContext('2d',{willReadFrequently:currentOil})!;
    mask.clearRect(0,0,box.width,box.height);
    mask.fill(lanes);
    coverage.globalCompositeOperation='destination-in';

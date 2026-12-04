@@ -98,7 +98,7 @@ export class DrawingFrameCache{
   let bytes=this.key.width*this.key.height*4+[...this.ink.values()].reduce((n,c)=>n+c.surface.width*c.surface.height*4,0);
   for(const [id,c]of [...this.ink].reverse()){if(bytes<=256*1024*1024)break;bytes-=c.surface.width*c.surface.height*4;c.surface.width=c.surface.height=0;this.ink.delete(id);}
   const c=this.prefix??=document.createElement('canvas');if(c.width!==this.key.width)c.width=this.key.width;if(c.height!==this.key.height)c.height=this.key.height;
-  const out=c.getContext('2d')!;out.resetTransform();out.globalAlpha=1;out.globalCompositeOperation='copy';out.drawImage(ctx.canvas,0,0);out.globalCompositeOperation='source-over';this.prefixReady=true;this.captured=true;
+  const out=c.getContext('2d',{willReadFrequently:ctx.getContextAttributes?.().willReadFrequently})!;out.resetTransform();out.globalAlpha=1;out.globalCompositeOperation='copy';out.drawImage(ctx.canvas,0,0);out.globalCompositeOperation='source-over';this.prefixReady=true;this.captured=true;
  }
 
  /** Retain exact display-resolution ink, before layer opacity/blending, so

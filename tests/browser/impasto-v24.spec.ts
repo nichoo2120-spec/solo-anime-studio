@@ -1,17 +1,17 @@
 import {chromium,expect,test} from '@playwright/test';
 
 for(const backend of ['cpu','legacy-webgl2','software-webgl','hardware-webgl'] as const){
- const version=backend==='legacy-webgl2'?24:25;
+ const version=backend==='legacy-webgl2'?24:27;
  const expectedBackend=backend==='legacy-webgl2'||backend==='hardware-webgl'?'webgl2':'cpu';
  const args=backend==='cpu'?['--disable-gpu','--disable-webgl']:backend==='hardware-webgl'?[]:['--use-angle=swiftshader','--enable-unsafe-swiftshader'];
  async function checkHardware(page:import('@playwright/test').Page){
   if(backend!=='hardware-webgl')return;
-  const native=await page.evaluate(async()=>{
+  const native=await page.evaluate(async(version)=>{
    const load=(path:string)=>import(path);
    const {warmOilLighting,oilLightingBackend}=await load('/src/engine/oilLightV24.ts');
-   warmOilLighting(25);
+   warmOilLighting(version);
    return oilLightingBackend()==='webgl2';
-  });
+  },version);
   test.skip(!native,'Hardware WebGL2 is unavailable on this runner');
  }
 
@@ -45,6 +45,12 @@ for(const backend of ['cpu','legacy-webgl2','software-webgl','hardware-webgl'] a
     const lightStroke={...stroke,id:'light',color:'#233cff',points:points.map(p=>({...p,p:.22}))};
     const dry=sample([lightStroke]),medium=sample([{...stroke,points:points.map(p=>({...p,p:.52}))}]);
     const smear=sample([stroke,lightStroke]);
+    // Thick Flat at 31 px was the brush in the reported light-pressure trace.
+    const flat=stockPresets.find((p:{id:string})=>p.id==='oil-flat').settings;
+    const contact={...stroke,...brushStrokeMetadata(flat,true),id:'light-contact',size:31,impastoVersion:version,
+     points:[{x:66,y:118,p:.051}]};
+    const tap=sample([contact]);
+    const olderTap=sample([{...contact,impastoVersion:26}]);
     const coverage=(data:Uint8ClampedArray)=>data.reduce((sum,value,i)=>i%4===3?sum+value:sum,0);
     let highlights=0,shadeMin=255,shadeMax=0,peak=0,stack=0;
     for(let i=0;i<first.bytes.length;i+=4){
@@ -56,7 +62,7 @@ for(const backend of ['cpu','legacy-webgl2','software-webgl','hardware-webgl'] a
      stack=Math.max(stack,second.floats?.[i/4]??0);
     }
     return {backend:oilLightingBackend(),highlights,shading:shadeMax-shadeMin,peak,stack,
-     light:coverage(dry.bytes),medium:coverage(medium.bytes),firm:coverage(first.bytes),
+     tap:coverage(tap.bytes),olderTap:coverage(olderTap.bytes),light:coverage(dry.bytes),medium:coverage(medium.bytes),firm:coverage(first.bytes),
      freshBlue:smear.bytes.some((v,i)=>i%4===2&&smear.bytes[i+1]>64&&v>smear.bytes[i-2]),
      smeared:smear.bytes.some((v,i)=>v!==first.bytes[i]),image:first.color.toDataURL()};
    },version);
@@ -66,10 +72,17 @@ for(const backend of ['cpu','legacy-webgl2','software-webgl','hardware-webgl'] a
    expect(result.shading).toBeGreaterThan(20);
    expect(result.peak).toBeGreaterThan(.3);
    expect(result.stack).toBeGreaterThan(result.peak*1.6);
-   expect(result.light).toBe(0);
+   if(version>=27){
+    expect(result.tap).toBeGreaterThan(0);
+    expect(result.olderTap).toBe(0);
+    expect(result.light).toBeGreaterThan(0);
+    expect(result.light).toBeLessThan(result.firm*.2);
+   }else{
+    expect(result.light).toBe(0);
+    expect(result.freshBlue).toBe(false);
+   }
    expect(result.medium).toBeLessThan(result.firm*.8);
    expect(result.smeared).toBe(true);
-   expect(result.freshBlue).toBe(false);
   }finally{await browser.close();}
  });
 
@@ -104,20 +117,44 @@ for(const backend of ['cpu','legacy-webgl2','software-webgl','hardware-webgl'] a
      engine.setView({x:0,y:0,zoom:1,rotation:0});
      engine.setInput('brush',{...brush,impastoVersion:version,size:82,color:'#bb761c'});
      await frame();await frame();
+     let tapDifferences=0;
+     if(version>=26){
+      send('pointerdown',108.25,76.5,.93);
+      const contact=engine.blendWorker.initialOilContact(engine.stroke);
+      if(!contact)throw Error('The first tap was never drawn');
+      const visual=document.createElement('canvas');
+      visual.width=500;visual.height=320;
+      visual.getContext('2d',{willReadFrequently:true})!.drawImage(contact.canvas,contact.bounds.x,contact.bounds.y);
+      const live=read(visual);
+      send('pointerup',108.25,76.5,0);
+      await engine.renderer.whenSettled();
+      const tapped=store.getSnapshot(),layer=activeLayer(tapped);
+      const saved=read(new LayerRenderer(false).get(layer,tapped));
+      const committed=read(engine.renderer.get(layer,tapped));
+      for(let i=0;i<live.length;i++)if(live[i]!==committed[i]||committed[i]!==saved[i])tapDifferences++;
+      engine.historyNavigation('undo');
+      await frame();
+     }
      let presented=0,heldReply:any,hold=false,reusedPending=false;
      const worker=engine.blendWorker,receive=worker.receive.bind(worker);
      worker.receive=(reply:any)=>{
-      if(!reply.final&&reply.bitmap){
+      if(!reply.final&&(reply.bitmap||reply.oilPixels)){
        presented=worker.job?.pointCount??0;
        if(hold&&presented===9){heldReply=reply;return;}
       }
       receive(reply);
      };
-     let differences=0;
+     let differences=0,clearContact=false,overlapContact=false;
      for(const [x,pressure] of [[108,.93],[130,.51],[400,.93]]){
       presented=0;
       hold=x===400;
       send('pointerdown',x,76,pressure);
+      if(version>=26&&x===400){
+       clearContact=!!worker.initialOilContact(engine.stroke);
+       const pixel=canvas.getContext('2d')!.getImageData(400,76,1,1).data;
+       clearContact=clearContact&&pixel[0]>pixel[2]+35;
+      }
+      if(version>=26&&x===130)overlapContact=!!worker.initialOilContact(engine.stroke);
       for(let i=1;i<=8;i++){send('pointermove',x+i,76+i*13,pressure);await frame();}
       const deadline=performance.now()+4500;
       while(presented<9&&performance.now()<deadline)await frame();
@@ -140,13 +177,18 @@ for(const backend of ['cpu','legacy-webgl2','software-webgl','hardware-webgl'] a
      const current=store.getSnapshot(),layer=activeLayer(current),pixels=read(engine.renderer.get(layer,current));
      let gap=0;
      for(let y=0;y<320;y++)for(let x=210;x<317;x++)gap+=pixels[(y*500+x)*4+3];
-     return {differences,gap,reusedPending,versions:layer.operations.map((stroke:any)=>stroke.impastoVersion)};
+     return {differences,tapDifferences,gap,reusedPending,clearContact,overlapContact,versions:layer.operations.map((stroke:any)=>stroke.impastoVersion)};
     }finally{engine.dispose();canvas.remove();}
    },version);
    expect(result.versions).toEqual([version,version,version]);
    expect(result.gap).toBe(0);
    expect(result.differences).toBe(0);
+   expect(result.tapDifferences).toBe(0);
    expect(result.reusedPending).toBe(true);
+   if(version>=26){
+    expect(result.clearContact).toBe(true);
+    expect(result.overlapContact).toBe(false);
+   }
   }finally{await browser.close();}
  });
 
@@ -156,6 +198,7 @@ for(const backend of ['cpu','legacy-webgl2','software-webgl','hardware-webgl'] a
   const browser=await chromium.launch({channel,args});
   try{
    const page=await browser.newPage({baseURL,viewport:{width:1440,height:960}});
+   await page.route(new URL('/',baseURL).href, route=>route.fulfill({contentType:'text/html',body:'<!doctype html>'}));
    await page.goto('/');
    await checkHardware(page);
    const rows=await page.evaluate(async(version)=>{
@@ -166,17 +209,19 @@ for(const backend of ['cpu','legacy-webgl2','software-webgl','hardware-webgl'] a
     const {StudioEngine}=await load('/src/engine/StudioEngine.ts');
     const frame=()=>new Promise(requestAnimationFrame);
     const rows=[];
-    for(const preset of stockPresets.filter((p:any)=>p.settings.impastoVersion>=24))for(const size of [50,150,300,500]){
-     const canvas=document.createElement('canvas');
-     canvas.style.cssText='position:fixed;left:0;top:0;width:1120px;height:700px';
-     document.body.append(canvas);
-     canvas.setPointerCapture=()=>{};canvas.hasPointerCapture=()=>false;
-     const engine=new StudioEngine(canvas,new DocumentStore(newProject('Oil benchmark',1120,700)),()=>{});
-     try{
-      engine.setView({x:0,y:0,zoom:1,rotation:0});
+    const canvas=document.createElement('canvas');
+    canvas.style.cssText='position:fixed;left:0;top:0;width:1120px;height:700px';
+    document.body.append(canvas);
+    canvas.setPointerCapture=()=>{};canvas.hasPointerCapture=()=>false;
+    const engine=new StudioEngine(canvas,new DocumentStore(newProject('Oil benchmark',1120,700)),()=>{});
+    try{
+     engine.setView({x:0,y:0,zoom:1,rotation:0});
+     const render=engine.render.bind(engine);
+     // The editor, including its worker, stays open between strokes.
+     for(const preset of stockPresets.filter((p:any)=>p.settings.impastoVersion>=24))for(const size of [50,150,300,500]){
       engine.setInput('brush',{...preset.settings,impastoVersion:version,color:'#bb761c',size});
       await frame();await frame();
-      const render=engine.render.bind(engine),costs:number[]=[];
+      const costs:number[]=[];
       let begin=0,first=Infinity;
       engine.render=()=>{
        const start=performance.now();
@@ -203,9 +248,10 @@ for(const backend of ['cpu','legacy-webgl2','software-webgl','hardware-webgl'] a
       const penUp=performance.now()-released,undoStart=performance.now();
       engine.historyNavigation('undo');engine.render();
       costs.sort((a,b)=>a-b);
+      engine.render=render;
       rows.push({preset:preset.id,size,p95:costs[Math.ceil(costs.length*.95)-1],first:Number.isFinite(first)?first:null,penUp,undo:performance.now()-undoStart});
-     }finally{engine.dispose();canvas.remove();}
-    }
+     }
+    }finally{engine.dispose();canvas.remove();}
     return rows;
    },version);
    console.log(`Oil ${backend} timings (ms) ${JSON.stringify(rows)}`);
