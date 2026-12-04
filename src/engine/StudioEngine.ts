@@ -897,6 +897,7 @@ export class StudioEngine {
     const contact=denseStroke&&this.blendWorker.initialOilContact(denseStroke);
     if(contact){
      ctx.globalAlpha=l.opacity;
+     if(displayed.operations.length)ctx.drawImage(c,0,0);
      ctx.drawImage(contact.canvas,contact.bounds.x,contact.bounds.y);
      blendTiming.finish();
      continue;

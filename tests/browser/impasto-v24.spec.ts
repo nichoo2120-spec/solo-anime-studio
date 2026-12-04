@@ -131,11 +131,17 @@ for(const backend of ['cpu','legacy-webgl2','software-webgl','hardware-webgl'] a
       }
       receive(reply);
      };
-     let differences=0;
+     let differences=0,clearContact=false,overlapContact=false;
      for(const [x,pressure] of [[108,.93],[130,.51],[400,.93]]){
       presented=0;
       hold=x===400;
       send('pointerdown',x,76,pressure);
+      if(version>=26&&x===400){
+       clearContact=!!worker.initialOilContact(engine.stroke);
+       const pixel=canvas.getContext('2d')!.getImageData(400,76,1,1).data;
+       clearContact=clearContact&&pixel[0]>pixel[2]+35;
+      }
+      if(version>=26&&x===130)overlapContact=!!worker.initialOilContact(engine.stroke);
       for(let i=1;i<=8;i++){send('pointermove',x+i,76+i*13,pressure);await frame();}
       const deadline=performance.now()+4500;
       while(presented<9&&performance.now()<deadline)await frame();
@@ -158,7 +164,7 @@ for(const backend of ['cpu','legacy-webgl2','software-webgl','hardware-webgl'] a
      const current=store.getSnapshot(),layer=activeLayer(current),pixels=read(engine.renderer.get(layer,current));
      let gap=0;
      for(let y=0;y<320;y++)for(let x=210;x<317;x++)gap+=pixels[(y*500+x)*4+3];
-     return {differences,tapDifferences,gap,reusedPending,versions:layer.operations.map((stroke:any)=>stroke.impastoVersion)};
+     return {differences,tapDifferences,gap,reusedPending,clearContact,overlapContact,versions:layer.operations.map((stroke:any)=>stroke.impastoVersion)};
     }finally{engine.dispose();canvas.remove();}
    },version);
    expect(result.versions).toEqual([version,version,version]);
@@ -166,6 +172,10 @@ for(const backend of ['cpu','legacy-webgl2','software-webgl','hardware-webgl'] a
    expect(result.differences).toBe(0);
    expect(result.tapDifferences).toBe(0);
    expect(result.reusedPending).toBe(true);
+   if(version>=26){
+    expect(result.clearContact).toBe(true);
+    expect(result.overlapContact).toBe(false);
+   }
   }finally{await browser.close();}
  });
 
