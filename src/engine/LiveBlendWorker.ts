@@ -27,7 +27,7 @@ type Job={token:number;id:string;ownershipBase?:BlendBaseline;source:HTMLCanvasE
  * One update is in flight; newer input coalesces instead of building a backlog.
  * Canonical export/reload stays synchronous and never receives provisional data. */
 export class LiveBlendWorker{
- private worker?:Worker;private job?:Job;private token=0;private serial=0;private failed=false;private failures=0;
+ private worker?:Worker;private job?:Job;private token=0;private serial=0;private failed=false;private failures=0;private retryAfter=0;
  private surface=canvas(1,1);private surfaceReadback=false;
  private mixerPreview?:MixerPreview;
  private oilHistory?:{key:string;operations:Operation[]};
@@ -46,11 +46,11 @@ export class LiveBlendWorker{
   this.worker?.postMessage({kind:'warm-oil',currentOilCpu:(impastoVersion??0)>=26&&oilHardwareUnavailable(),oilControls:{impastoVersion,oilTip,oilSoftness,oilBristles}});
  }
  available(){return !!this.worker&&!this.failed;}
- private fail(){this.failures++;this.failed=true;this.worker?.terminate();this.worker=undefined;this.cancel();this.request();}
+ private fail(){this.failures++;this.retryAfter=performance.now()+(this.failures>=2?30_000:0);this.failed=true;this.worker?.terminate();this.worker=undefined;this.cancel();this.request();}
  /** A hung worker must not disable Mix for the remainder of the application.
-  * Retry on a NEW pen gesture, with a two-failure circuit breaker to avoid
+  * Retry on a new pen gesture, with a cooldown after repeated failures to avoid
   * repeatedly spawning a broken worker during the same editing session. */
- retryForNewGesture(){if(!this.failed||this.failures>=2)return;this.failed=false;this.warm();}
+ retryForNewGesture(){if(!this.failed||performance.now()<this.retryAfter)return;this.failed=false;this.warm();}
  initialOilContact(s:Stroke){
   const job=this.job;
   return job?.id===s.id&&job.initialOilContact&&job.initialOilBounds
@@ -270,6 +270,7 @@ export class LiveBlendWorker{
   j.timer=setTimeout(()=>this.fail(),5000);
 }
  private resolveFinal(j:Job){
+  this.failures=0;
   const result=this.surface;
   j.pendingOilPatch?.bitmap?.close();
   this.surface=canvas(1,1);this.job=undefined;j.resolve?.(result);
