@@ -1,7 +1,7 @@
 import {isBrushBlendVersion} from '../core/brushBlend';
 import type {ImpastoControls} from '../core/impasto';
 import {oilContact} from './oilContact';
-import {warmOilLighting} from './oilLightV24';
+import {setCurrentOilCpu,warmOilLighting} from './oilLightV24';
 import {OilHeightTiles,setOilHeightTiles,type OilHeightTileData} from './oilHeightTiles';
 import {nativePixelsDiffer} from './nativePixelDelta';
 import type {Point,Stroke} from '../core/model';
@@ -21,7 +21,7 @@ import {newProject,type Layer,type Project} from '../core/model';
 import {resetDryBristleV3MixModel} from './dryBristleV3';
 import type {RasterRegion} from './liveRaster';
 Object.defineProperty(globalThis,'document',{value:{createElement:(tag:string)=>{if(tag!=='canvas')throw Error('Unsupported worker element');return new OffscreenCanvas(1,1);}}});
-type Message={kind:'begin'|'update'|'cancel'|'warm-oil';oilControls?:ImpastoControls;token:number;serial:number;width:number;height:number;base?:ImageBitmap;blankOil?:boolean;oilPigment?:ImageBitmap;oilHeight?:ImageBitmap;oilFloat?:OilHeightTileData;oilHistory?:OilLayerHistory;readFrequently?:boolean;nativeDelta?:boolean;basePixels?:Uint8ClampedArray;deltaPixels?:Uint8ClampedArray;deltaRegion?:RasterRegion;seeded?:boolean;compactReplies?:boolean;blendSample?:BlendSampleSource;reuseSurfaces?:boolean;stroke?:Stroke;pointDelta?:Point[];resetPoints?:boolean;reuseBitmap?:boolean;final?:boolean;priorityFinal?:boolean};
+type Message={kind:'begin'|'update'|'cancel'|'warm-oil';currentOilCpu?:boolean;oilControls?:ImpastoControls;token:number;serial:number;width:number;height:number;base?:ImageBitmap;blankOil?:boolean;oilPigment?:ImageBitmap;oilHeight?:ImageBitmap;oilFloat?:OilHeightTileData;oilHistory?:OilLayerHistory;readFrequently?:boolean;nativeDelta?:boolean;basePixels?:Uint8ClampedArray;deltaPixels?:Uint8ClampedArray;deltaRegion?:RasterRegion;seeded?:boolean;compactReplies?:boolean;blendSample?:BlendSampleSource;reuseSurfaces?:boolean;stroke?:Stroke;pointDelta?:Point[];resetPoints?:boolean;reuseBitmap?:boolean;final?:boolean;priorityFinal?:boolean};
 const worker=self as unknown as {onmessage:(e:MessageEvent<Message>)=>void;postMessage:(data:unknown,transfer?:Transferable[])=>void};
 let surfaceMode:boolean|undefined;
 let token=0,base:OffscreenCanvas|undefined,target:OffscreenCanvas|undefined,region:RasterRegion|undefined;
@@ -70,6 +70,7 @@ function mixPreviewGeometryStroke(stroke:Stroke):Stroke{
 worker.onmessage=async({data:j})=>{
  let pendingBitmaps:ImageBitmap[]=[];
  try{
+  if(j.kind==='warm-oil'||j.kind==='begin')setCurrentOilCpu(j.currentOilCpu===true);
   if(j.kind==='warm-oil'){
    if(j.oilControls){
     oilContact(j.oilControls,1);

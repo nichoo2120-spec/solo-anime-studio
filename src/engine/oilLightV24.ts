@@ -37,6 +37,9 @@ let cpuPixels:ImageData|undefined;
 let reliefFloats:Float32Array|undefined;
 let softwareCanvas:HTMLCanvasElement|undefined;
 let lastBackend:'webgl2'|'cpu'|undefined;
+let currentOilCpu=false;
+export function oilHardwareUnavailable(){return noHardware||fallbackOnly||gpu?.software===true;}
+export function setCurrentOilCpu(value:boolean){currentOilCpu=value;}
 export function oilLightingBackend(){return lastBackend;}
 const blankTiles=new OilHeightTiles();
 
@@ -101,6 +104,7 @@ function gpuLight(data:Float32Array,w:number,h:number,rgb:number[],light:Lightin
 }
 
 export function warmOilLighting(version?:number){
+ if((version??0)>=26&&currentOilCpu)return;
  gpuLight(new Float32Array(1),1,1,[0,0,0],{nx:0,ny:0,gloss:.55,specular:.48,weave:0},{x:0,y:0,width:1,height:1},(version??0)>=25);
 }
 
@@ -175,5 +179,7 @@ export function lightOilV24(relief:HTMLCanvasElement,rgb:number[],s:ImpastoContr
  }
  const angle=(s.oilLight??-135)*Math.PI/180;
  const light={nx:Math.cos(angle),ny:Math.sin(angle),gloss:s.oilGloss??.55,specular:s.oilSpecular??.48,weave:s.oilCanvas?1:0};
- return gpuLight(floats,w,h,rgb,light,box,(s.impastoVersion??0)>=25)??cpuLight(floats,w,h,rgb,light,box,(s.impastoVersion??0)>=26);
+ const current=(s.impastoVersion??0)>=26;
+ const lit=current&&currentOilCpu?undefined:gpuLight(floats,w,h,rgb,light,box,(s.impastoVersion??0)>=25);
+ return lit??cpuLight(floats,w,h,rgb,light,box,current);
 }

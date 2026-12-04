@@ -452,6 +452,8 @@ export class StudioEngine {
    // of the texture generator even if the browser has no idle time.
    oilContact(selected,1);
    oilContact(selected,1,true);
+   warmOilLighting(selected.impastoVersion);
+   this.blendWorker.warmOil(selected);
   }
   window.requestIdleCallback(()=>{
    if(this.disposed||(this.brush.impastoVersion??0)<20||this.brush.oilSoftness!==selected.oilSoftness||
@@ -460,9 +462,9 @@ export class StudioEngine {
     if((selected.impastoVersion??0)<26){
      oilContact(selected,1);
      oilContact(selected,1,true);
+     warmOilLighting(selected.impastoVersion);
+     this.blendWorker.warmOil(selected);
     }
-    warmOilLighting(selected.impastoVersion);
-    this.blendWorker.warmOil(selected);
     const project=this.store.getSnapshot();
     const layer=project.layers.find(l=>l.id===project.activeLayerId);
     if(layer&&!this.renderer.hasPendingLayerResult()&&!layer.operations.length)this.renderer.get(layer,project);

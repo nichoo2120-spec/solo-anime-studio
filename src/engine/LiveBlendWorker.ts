@@ -1,5 +1,6 @@
 import type {ImpastoControls} from '../core/impasto';
 import {oilHeightTiles} from './oilHeightTiles';
+import {oilHardwareUnavailable} from './oilLightV24';
 import {OilTipPreview} from './OilTipPreview';
 import {drawStroke} from './renderer';
 import {compositePaintStroke,strokeRasterBounds} from './paintCompositing';
@@ -41,7 +42,7 @@ export class LiveBlendWorker{
  }
  warmOil(controls:ImpastoControls){
   const {impastoVersion,oilTip,oilSoftness,oilBristles}=controls;
-  this.worker?.postMessage({kind:'warm-oil',oilControls:{impastoVersion,oilTip,oilSoftness,oilBristles}});
+  this.worker?.postMessage({kind:'warm-oil',currentOilCpu:(impastoVersion??0)>=26&&oilHardwareUnavailable(),oilControls:{impastoVersion,oilTip,oilSoftness,oilBristles}});
  }
  available(){return !!this.worker&&!this.failed;}
  private fail(){this.failures++;this.failed=true;this.worker?.terminate();this.worker=undefined;this.cancel();this.request();}
@@ -128,7 +129,7 @@ export class LiveBlendWorker{
      if((s.impastoVersion??0)<24||blankOil)j.geometry=geometry;
     }
     if(blankOil){
-     this.worker.postMessage({kind:'begin',token,width:source.width,height:source.height,blankOil:true});
+     this.worker.postMessage({kind:'begin',token,width:source.width,height:source.height,blankOil:true,currentOilCpu:(s.impastoVersion??0)>=26&&oilHardwareUnavailable()});
      j.ready=true;
      this.submit(s,geometry);
      return this.surface;
@@ -145,7 +146,7 @@ export class LiveBlendWorker{
       }
       const [base,oilPigment,oilHeight]=images;
       const oilFloat=(s.impastoVersion??0)>=24&&height?oilHeightTiles(height)?.snapshot():undefined;
-      this.worker!.postMessage({kind:'begin',token,width:source.width,height:source.height,base,oilPigment,oilHeight,oilFloat,oilHistory:history},images.filter(Boolean) as ImageBitmap[]);
+      this.worker!.postMessage({kind:'begin',token,width:source.width,height:source.height,base,oilPigment,oilHeight,oilFloat,oilHistory:history,currentOilCpu:(s.impastoVersion??0)>=26&&oilHardwareUnavailable()},images.filter(Boolean) as ImageBitmap[]);
       if(history&&oilLayer)this.oilHistory={key:history.key,operations:oilLayer.layer.operations};
       j.ready=true;this.flush(j);
      }).catch(()=>{if(this.job===j)this.fail();});

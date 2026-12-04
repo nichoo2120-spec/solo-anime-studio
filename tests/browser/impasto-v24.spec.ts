@@ -104,6 +104,24 @@ for(const backend of ['cpu','legacy-webgl2','software-webgl','hardware-webgl'] a
      engine.setView({x:0,y:0,zoom:1,rotation:0});
      engine.setInput('brush',{...brush,impastoVersion:version,size:82,color:'#bb761c'});
      await frame();await frame();
+     let tapDifferences=0;
+     if(version>=26){
+      send('pointerdown',108.25,76.5,.93);
+      const contact=engine.blendWorker.initialOilContact(engine.stroke);
+      if(!contact)throw Error('The first tap was never drawn');
+      const visual=document.createElement('canvas');
+      visual.width=500;visual.height=320;
+      visual.getContext('2d',{willReadFrequently:true})!.drawImage(contact.canvas,contact.bounds.x,contact.bounds.y);
+      const live=read(visual);
+      send('pointerup',108.25,76.5,0);
+      await engine.renderer.whenSettled();
+      const tapped=store.getSnapshot(),layer=activeLayer(tapped);
+      const saved=read(new LayerRenderer(false).get(layer,tapped));
+      const committed=read(engine.renderer.get(layer,tapped));
+      for(let i=0;i<live.length;i++)if(live[i]!==committed[i]||committed[i]!==saved[i])tapDifferences++;
+      engine.historyNavigation('undo');
+      await frame();
+     }
      let presented=0,heldReply:any,hold=false,reusedPending=false;
      const worker=engine.blendWorker,receive=worker.receive.bind(worker);
      worker.receive=(reply:any)=>{
@@ -140,12 +158,13 @@ for(const backend of ['cpu','legacy-webgl2','software-webgl','hardware-webgl'] a
      const current=store.getSnapshot(),layer=activeLayer(current),pixels=read(engine.renderer.get(layer,current));
      let gap=0;
      for(let y=0;y<320;y++)for(let x=210;x<317;x++)gap+=pixels[(y*500+x)*4+3];
-     return {differences,gap,reusedPending,versions:layer.operations.map((stroke:any)=>stroke.impastoVersion)};
+     return {differences,tapDifferences,gap,reusedPending,versions:layer.operations.map((stroke:any)=>stroke.impastoVersion)};
     }finally{engine.dispose();canvas.remove();}
    },version);
    expect(result.versions).toEqual([version,version,version]);
    expect(result.gap).toBe(0);
    expect(result.differences).toBe(0);
+   expect(result.tapDifferences).toBe(0);
    expect(result.reusedPending).toBe(true);
   }finally{await browser.close();}
  });
