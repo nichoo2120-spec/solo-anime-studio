@@ -125,7 +125,7 @@ for(const backend of ['cpu','legacy-webgl2','software-webgl','hardware-webgl'] a
      let presented=0,heldReply:any,hold=false,reusedPending=false;
      const worker=engine.blendWorker,receive=worker.receive.bind(worker);
      worker.receive=(reply:any)=>{
-      if(!reply.final&&reply.bitmap){
+      if(!reply.final&&(reply.bitmap||reply.oilPixels)){
        presented=worker.job?.pointCount??0;
        if(hold&&presented===9){heldReply=reply;return;}
       }

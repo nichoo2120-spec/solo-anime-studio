@@ -20,7 +20,7 @@ import {cacheProjectRasters,restoreProjectRasters} from './projectRasterCache';
 import {canEditStrokeWidth,validWidthPoints,type WidthPoint} from '../core/widthPoints';
 import type {InkFlowControls} from '../core/inkFlow';
 import {LiveBlendWorker,workerBlendEligible,workerOilEligible} from './LiveBlendWorker';
-import {DrawingFrameCache} from './DrawingFrameCache';
+import {DrawingFrameCache,drawingScreenRegion} from './DrawingFrameCache';
 import type {DryBristleControls} from '../core/dryBrush';
 import {NavigationSnapshot} from './NavigationSnapshot';
 import {RasterSceneDisplay} from './RasterSceneDisplay';
@@ -826,9 +826,13 @@ export class StudioEngine {
   const blendDirty=workingBlend?this.blendWorker.takeRegion(denseStroke!)??{x:0,y:0,width:0,height:0}:undefined;
   const previous=this.lastExactFrame;
   const exactStart=(denseStroke?.inkEdgeVersion===1||(denseStroke?.impastoVersion??0)>=26)&&!!previous?.exact&&!previous.extra&&previous.p===p&&previous.revision===this.renderer.displayRevision&&previous.W===W&&previous.H===H&&previous.dpr===dpr&&previous.x===this.view.x&&previous.y===this.view.y&&previous.zoom===this.view.zoom&&previous.rotation===this.view.rotation;
-  const firstOilRegion=exactStart&&denseStroke?.points.length===1&&(denseStroke.impastoVersion??0)>=26
+  // An empty page has no layer pixels to snapshot or copy back before an oil
+  // contact. The normal page fill below restores the dirty area directly.
+  const blankOilPage=(denseStroke?.impastoVersion??0)>=26&&!world&&p.layers.every(l=>!l.visible||!l.operations.length);
+  const firstOilRegion=exactStart&&blankOilPage&&denseStroke?.points.length===1
    ?strokeRasterBounds(denseStroke,p.width,p.height):undefined;
-  const changedFrame=cachedDrawing?this.drawingFrames.begin({project:p,renderer:this.renderer,revision:this.renderer.displayRevision,target:this.strokeTarget!.layer,width:W,height:H,dpr,view:this.view},denseStroke!,this.liveGeometry!,blendDirty??firstOilRegion??(livePainted?this.liveRaster.lastRegion:undefined),exactStart):undefined;
+  const changedFrame=cachedDrawing?this.drawingFrames.begin({project:p,renderer:this.renderer,revision:this.renderer.displayRevision,target:this.strokeTarget!.layer,width:W,height:H,dpr,view:this.view},denseStroke!,this.liveGeometry!,blendDirty??firstOilRegion??(livePainted?this.liveRaster.lastRegion:undefined),exactStart)
+   ??(firstOilRegion?drawingScreenRegion(firstOilRegion,this.view,dpr,W,H):undefined):undefined;
   if(workingBlend&&changedFrame&&!blendDirty?.width&&!this.busy&&!this.renderer.hasPendingLayerResult()){
    this.blendWorker.submit(denseStroke!,denseStroke!.nativeMixVersion!==undefined?denseStroke!.points.length:this.liveGeometry);
    this.drawingFrames.finish(denseStroke!,this.liveGeometry!);
@@ -855,7 +859,7 @@ export class StudioEngine {
   ctx.save();ctx.resetTransform();if(dirtyFrame)ctx.clearRect(dirtyFrame.x,dirtyFrame.y,dirtyFrame.width,dirtyFrame.height);else ctx.clearRect(0,0,W,H);ctx.restore();
   if(world){ctx.fillStyle='#fff';ctx.fillRect(0,0,this.width,this.height);}
   else if(!navigationActive){ctx.save();ctx.translate(this.view.x,this.view.y);ctx.rotate(this.view.rotation);ctx.scale(this.view.zoom,this.view.zoom);ctx.fillStyle='#fff';ctx.fillRect(0,0,p.width,p.height);ctx.restore();}
-  const cachedBelow=cachedDrawing?this.drawingFrames.restore(ctx,dirtyFrame):undefined;
+  const cachedBelow=cachedDrawing&&!blankOilPage?this.drawingFrames.restore(ctx,dirtyFrame):undefined;
   // v0.5.162: exact main-thread snapshot of the bottom raster group (see EditingSceneSnapshot).
   const snapshotKey=pageVisible&&!cachedBelow&&!navigationActive&&!this.viewMoving&&!this.viewRefining&&!this.selection.length&&!this.strokeIds.length&&!this.smoothing.previewLayer&&!this.vectors.drawing?this.editingSnapshot.group(p,this.renderer,W,H,dpr,this.view,denseStroke?this.strokeTarget?.layer:p.activeLayerId):undefined;
   const snapshotGroup=snapshotKey?this.editingSnapshot.restore(ctx,snapshotKey,dirtyFrame):undefined;
@@ -873,7 +877,7 @@ export class StudioEngine {
   ctx.imageSmoothingQuality=this.viewMoving||this.viewRefining?'low':'high';
   const rasterGroup=cachedBelow??navigationGroup??snapshotGroup??(snapshotPreview?new Set(p.layers.map(l=>l.id)):(pageVisible&&!this.selection.length&&!this.strokeIds.length&&!this.smoothing.previewLayer&&!this.vectors.drawing?this.rasterScene.paint(ctx,p,this.renderer,denseStroke?this.strokeTarget?.layer:undefined):undefined));
   const snapshotTop=snapshotPending?snapshotKey!.layers[snapshotKey!.layers.length-1].id:undefined;let snapshotPassed=false;
-  for(const l of [...p.layers].reverse()){if(snapshotPending&&snapshotPassed){this.editingSnapshot.capture(ctx,snapshotKey!);snapshotPending=false;}if(l.id===snapshotTop)snapshotPassed=true;if(!pageVisible||!l.visible||rasterGroup?.has(l.id))continue;if(cachedDrawing&&l.id===this.strokeTarget!.layer)this.drawingFrames.capture(ctx);ctx.globalCompositeOperation=blendOperation(l.blend);let displayed=this.smoothing.previewLayer?.id===l.id?this.smoothing.previewLayer:this.vectors.layerPreview(l);if(l.kind==='vector'&&l.id===p.activeLayerId&&this.selection.length&&!this.strokeIds.length)displayed=this.vectors.transformedLayer(l,this.selection,this.matrix());// Empty layers contribute no pixels. Avoid repeatedly scaling full-size blank
+  for(const l of [...p.layers].reverse()){if(snapshotPending&&snapshotPassed){this.editingSnapshot.capture(ctx,snapshotKey!);snapshotPending=false;}if(l.id===snapshotTop)snapshotPassed=true;if(!pageVisible||!l.visible||rasterGroup?.has(l.id))continue;if(cachedDrawing&&!blankOilPage&&l.id===this.strokeTarget!.layer)this.drawingFrames.capture(ctx);ctx.globalCompositeOperation=blendOperation(l.blend);let displayed=this.smoothing.previewLayer?.id===l.id?this.smoothing.previewLayer:this.vectors.layerPreview(l);if(l.kind==='vector'&&l.id===p.activeLayerId&&this.selection.length&&!this.strokeIds.length)displayed=this.vectors.transformedLayer(l,this.selection,this.matrix());// Empty layers contribute no pixels. Avoid repeatedly scaling full-size blank
    // bitmaps while a brush is active, especially below 100% zoom.
    if(!displayed.operations.length&&!(denseStroke&&l.id===this.strokeTarget?.layer)&&!(l.id===p.activeLayerId&&this.selection.length))continue;
    if(l.kind==='vector'){ctx.globalAlpha=l.opacity;if(!selectionStable&&displayed.operations.some(o=>selectedStrokeIds.has(o.id))){const ids=selectedStrokeIds,h=this.projectiveMatrix(),m=this.matrix();paintVectorLayer(ctx,{...displayed,opacity:1,operations:displayed.operations.map(o=>!ids.has(o.id)||o.kind!=='vector'?o:h?projectiveVector(o,h):transformVector(o,m))});}else if(displayed.operations.every(o=>o.kind==='vector'&&!o.inShot&&!o.inPreviousStage)){

@@ -20,8 +20,8 @@ export const workerBlendEligible=(s:Pick<Stroke,'tool'|'coloringEngine'|'colorin
 export type NativeMixSeed={mask:HTMLCanvasElement;paint:HTMLCanvasElement;box:{x:number;y:number;w:number;h:number};tiles:Map<string,{x:number;y:number;w:number;h:number}>};
 export type BlendBaseline={pixels:Uint8ClampedArray;region:RasterRegion;seed?:NativeMixSeed};
 export type BlendDelta={mask:HTMLCanvasElement;patch:HTMLCanvasElement;tiles:Map<string,{x:number;y:number;w:number;h:number}>;revision:number;final?:boolean;group?:BlendBaseline;support?:RasterRegion;dirty?:RasterRegion;box?:{x:number;y:number;w:number;h:number}};
-type Reply={unchanged?:true;maskData?:Uint8ClampedArray;paintData?:Uint8ClampedArray;token:number;serial:number;deltaMask?:ImageBitmap;deltaPaint?:ImageBitmap;tiles?:{x:number;y:number;w:number;h:number}[];support?:RasterRegion;bitmap?:ImageBitmap;region?:RasterRegion;final?:boolean;error?:string};
-type Job={token:number;id:string;ownershipBase?:BlendBaseline;source:HTMLCanvasElement;signature:string;ready:boolean;inFlight:boolean;finalSerial?:number;pendingOilBitmap?:{bitmap:ImageBitmap;region:RasterRegion};queued?:{stroke:Stroke;final:boolean};geometry?:unknown;pointsRef?:Point[];pointCount:number;bitmapSent?:boolean;lastPoint?:Point;oilTip?:OilTipPreview;oilSamples?:number;oilFinal?:Stroke;sentOilPoints?:string;shownOilPoints?:string;initialOilBounds?:RasterRegion;initialOilContact?:HTMLCanvasElement;settleOilOnReply?:boolean;resolve?:(surface:HTMLCanvasElement|undefined)=>void;timer?:ReturnType<typeof setTimeout>};
+type Reply={oilPixels?:ImageData;unchanged?:true;maskData?:Uint8ClampedArray;paintData?:Uint8ClampedArray;token:number;serial:number;deltaMask?:ImageBitmap;deltaPaint?:ImageBitmap;tiles?:{x:number;y:number;w:number;h:number}[];support?:RasterRegion;bitmap?:ImageBitmap;region?:RasterRegion;final?:boolean;error?:string};
+type Job={token:number;id:string;ownershipBase?:BlendBaseline;source:HTMLCanvasElement;signature:string;ready:boolean;inFlight:boolean;finalSerial?:number;pendingOilPatch?:{bitmap?:ImageBitmap;oilPixels?:ImageData;region:RasterRegion};queued?:{stroke:Stroke;final:boolean};geometry?:unknown;pointsRef?:Point[];pointCount:number;bitmapSent?:boolean;lastPoint?:Point;oilTip?:OilTipPreview;oilSamples?:number;oilFinal?:Stroke;sentOilPoints?:string;shownOilPoints?:string;initialOilBounds?:RasterRegion;initialOilContact?:HTMLCanvasElement;settleOilOnReply?:boolean;resolve?:(surface:HTMLCanvasElement|undefined)=>void;timer?:ReturnType<typeof setTimeout>};
 
 /** Keep the existing browser Canvas pigment calculations off the input thread.
  * One update is in flight; newer input coalesces instead of building a backlog.
@@ -56,7 +56,7 @@ export class LiveBlendWorker{
    ?{canvas:job.initialOilContact,bounds:job.initialOilBounds}:undefined;
  }
  deltaFor(s:Stroke){return this.job?.id===s.id?this.delta:undefined;}
- cancel(reuseSurfaces=false){if(!reuseSurfaces)this.oilHistory=undefined;if(this.delta){this.delta.mask.width=this.delta.mask.height=this.delta.patch.width=this.delta.patch.height=0;this.delta=undefined;}const j=this.job;if(j){if(j.timer)clearTimeout(j.timer);j.pendingOilBitmap?.bitmap.close();j.resolve?.(undefined);}this.job=undefined;this.mixerPreview=undefined;this.dirty=undefined;this.token++;this.worker?.postMessage({kind:'cancel',token:this.token,reuseSurfaces});this.surface.width=this.surface.height=0;}
+ cancel(reuseSurfaces=false){if(!reuseSurfaces)this.oilHistory=undefined;if(this.delta){this.delta.mask.width=this.delta.mask.height=this.delta.patch.width=this.delta.patch.height=0;this.delta=undefined;}const j=this.job;if(j){if(j.timer)clearTimeout(j.timer);j.pendingOilPatch?.bitmap?.close();j.resolve?.(undefined);}this.job=undefined;this.mixerPreview=undefined;this.dirty=undefined;this.token++;this.worker?.postMessage({kind:'cancel',token:this.token,reuseSurfaces});this.surface.width=this.surface.height=0;}
  dispose(){this.cancel();this.worker?.terminate();this.worker=undefined;}
  matches(s:Stroke,source:HTMLCanvasElement){return !!this.job&&this.job.id===s.id&&this.job.source===source&&!this.failed;}
  takeRegion(s:Stroke){if(this.job?.id!==s.id)return undefined;const r=this.dirty??{x:0,y:0,width:0,height:0};this.dirty=undefined;
@@ -236,7 +236,7 @@ export class LiveBlendWorker{
 }
  private resolveFinal(j:Job){
   const result=this.surface;
-  j.pendingOilBitmap?.bitmap.close();
+  j.pendingOilPatch?.bitmap?.close();
   this.surface=canvas(1,1);this.job=undefined;j.resolve?.(result);
  }
  private clearInitialOilContact(j:Job){
@@ -248,13 +248,25 @@ export class LiveBlendWorker{
   }
   return bounds;
  }
+ private presentPatch(r:RasterRegion,bitmap?:ImageBitmap,oilPixels?:ImageData){
+  const ctx=this.surface.getContext('2d')!;
+  if(oilPixels)ctx.putImageData(oilPixels,r.x,r.y);
+  else if(bitmap){
+   ctx.clearRect(r.x,r.y,r.width,r.height);
+   ctx.drawImage(bitmap,r.x,r.y);
+   bitmap.close();
+  }
+ }
  private receive(reply:Reply){
   const j=this.job;
   if(!j||reply.token!==j.token){
    reply.bitmap?.close();reply.deltaMask?.close();reply.deltaPaint?.close();return;
   }
   if(j.finalSerial!==undefined&&reply.serial<j.finalSerial){
-   if(reply.bitmap&&reply.region)j.pendingOilBitmap={bitmap:reply.bitmap,region:reply.region};
+   if((reply.bitmap||reply.oilPixels)&&reply.region){
+    j.pendingOilPatch?.bitmap?.close();
+    j.pendingOilPatch={bitmap:reply.bitmap,oilPixels:reply.oilPixels,region:reply.region};
+   }
    else reply.bitmap?.close();
    reply.deltaMask?.close();reply.deltaPaint?.close();return;
   }
@@ -262,18 +274,18 @@ export class LiveBlendWorker{
   if(reply.unchanged){
    if(reply.final){
     j.oilTip?.restore(this.surface);
-    if(j.pendingOilBitmap){
+    if(j.pendingOilPatch){
      this.clearInitialOilContact(j);
-     const {bitmap,region:r}=j.pendingOilBitmap,ctx=this.surface.getContext('2d')!;
-     ctx.clearRect(r.x,r.y,r.width,r.height);
-     ctx.drawImage(bitmap,r.x,r.y);
+     const {region,bitmap,oilPixels}=j.pendingOilPatch;
+     this.presentPatch(region,bitmap,oilPixels);
+     j.pendingOilPatch=undefined;
     }
     this.resolveFinal(j);this.request();
    }
    else this.flush(j);
    return;
   }
-  if(reply.error||!reply.bitmap||!reply.region){reply.bitmap?.close();reply.deltaMask?.close();reply.deltaPaint?.close();this.fail();return;}
+  if(reply.error||(!reply.bitmap&&!reply.oilPixels)||!reply.region){reply.bitmap?.close();reply.deltaMask?.close();reply.deltaPaint?.close();this.fail();return;}
   const restored=j.oilTip?.restore(this.surface)??this.clearInitialOilContact(j);
   if(j.oilTip)j.oilSamples=j.pointCount;
   const r=reply.region;let displayRegion=r;
@@ -289,7 +301,7 @@ export class LiveBlendWorker{
    this.delta.box=box;
    if(oldBox?.x!==box?.x||oldBox?.y!==box?.y||oldBox?.w!==box?.w||oldBox?.h!==box?.h){for(const b of [oldBox,box])if(b){const x=Math.min(displayRegion.x,b.x),y=Math.min(displayRegion.y,b.y);displayRegion={x,y,width:Math.max(displayRegion.x+displayRegion.width,b.x+b.w)-x,height:Math.max(displayRegion.y+displayRegion.height,b.y+b.h)-y};}}
   }else{reply.deltaMask?.close();reply.deltaPaint?.close();}
-  const c=this.surface.getContext('2d')!;c.clearRect(r.x,r.y,r.width,r.height);c.drawImage(reply.bitmap,r.x,r.y);reply.bitmap.close();
+  this.presentPatch(r,reply.bitmap,reply.oilPixels);
   const old=this.dirty;if(old){const x=Math.min(old.x,displayRegion.x),y=Math.min(old.y,displayRegion.y);this.dirty={x,y,width:Math.max(old.x+old.width,displayRegion.x+displayRegion.width)-x,height:Math.max(old.y+old.height,displayRegion.y+displayRegion.height)-y};}else this.dirty=displayRegion;
   j.shownOilPoints=j.sentOilPoints;
   if(reply.final||j.settleOilOnReply)this.resolveFinal(j);

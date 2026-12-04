@@ -28,7 +28,7 @@ let token=0,base:OffscreenCanvas|undefined,target:OffscreenCanvas|undefined,regi
 let deltaSupport:RasterRegion|undefined,deltaRegion:RasterRegion|undefined;
 let deltaBase:Uint8ClampedArray|undefined,deltaRead:OffscreenCanvas|undefined,deltaMask:OffscreenCanvas|undefined,deltaPaint:OffscreenCanvas|undefined;
 let pigmentPoints=0;
-let blankOil=false;
+let blankOil=false,blankOilCpu=false;
 let blankOilPatch:OffscreenCanvas|undefined;
 let oilPreviewKey:string|undefined,oilPreviewRegion:RasterRegion|undefined;
 let oilPreviewDelivery:Promise<void>|undefined;
@@ -80,7 +80,7 @@ worker.onmessage=async({data:j})=>{
    return;
   }
   if(j.kind!=='update'){
-   blankOil=!!j.blankOil;
+   blankOil=!!j.blankOil;blankOilCpu=blankOil&&j.currentOilCpu===true;
    oilPigment=oilHeight=undefined;oilPreviewKey=undefined;oilPreviewRegion=undefined;oilPreviewDelivery=undefined;
    activeStroke=undefined;activeStrokeToken=0;characterPreviewKey=undefined;characterMaskBounds=undefined;
    compactReplies=!!j.compactReplies;pigmentPoints=0;
@@ -215,6 +215,13 @@ worker.onmessage=async({data:j})=>{
     mask.globalAlpha=s.opacity;
     drawStroke(mask,s,'final',geometry,false,true);
     mask.restore();
+    if(blankOilCpu){
+     // A software drawing surface already holds CPU pixels. Sending those
+     // directly avoids waiting for the browser to transfer a graphics image.
+     const oilPixels=mask.getImageData(0,0,r.width,r.height);
+     worker.postMessage({token:j.token,serial:j.serial,oilPixels,region:r,final:j.final},[oilPixels.data.buffer as ArrayBuffer]);
+     return;
+    }
     const bitmap=patch.transferToImageBitmap();
     worker.postMessage({token:j.token,serial:j.serial,bitmap,region:r,final:j.final},[bitmap]);
     return;
