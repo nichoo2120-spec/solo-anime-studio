@@ -400,9 +400,15 @@ export function drawStampStroke(ctx:CanvasRenderingContext2D,s:Stroke,g:ReturnTy
  ac.clearRect(0,0,box.width,box.height);
  const pressureDeposit=(deposit||heightOnly)&&oilUsesPressureLoad(s);
  const dryBristles=(s.impastoVersion??0)>=23&&pressureDeposit&&dabs.length>1;
- const coverage=pressureDeposit?dabs.map(d=>({...d,level:dryBristles
-  ?d.level*Number(depositLoad(s,d)>0)
-  :d.level*oilDabCoverage(depositLoad(s,d),(s.impastoVersion??0)>=13?stampSpacing(s):s.tipSpacing??.055)})):dabs;
+ const coverage=pressureDeposit?dabs.map(d=>{
+  const load=depositLoad(s,d);
+  if(dryBristles)return {...d,level:d.level*Number(load>0)};
+  const deposited=oilDabCoverage(load,(s.impastoVersion??0)>=13?stampSpacing(s):s.tipSpacing??.055);
+  // A lone dab at contact uses a little more coverage than spaced dabs.
+  // Without it the lightest part of the load curve rounds to zero alpha.
+  const contact=(s.impastoVersion??0)>=27&&dabs.length===1?load*.30*(1-load)**2:0;
+  return {...d,level:d.level*Math.max(deposited,contact)};
+ }):dabs;
  if((s.impastoVersion??0)>=21&&!s.dbTip&&!coverage.some(d=>d.level>0))return box;
  const swept=(s.impastoVersion??0)>=21&&(dabs.length>3||dryBristles)
   ?new SweptOil(dabs,box,(s.impastoVersion??0)>=22,(s.impastoVersion??0)>=23?s.size*.5:undefined):undefined;

@@ -35,7 +35,7 @@ const oilPresets=[
 ] as const;
 function impastoPreset([tip,name,depth,size,x,y,opacity]:typeof oilPresets[number]){
  return preset('oil-'+tip,name,oilCategory,{
-  impastoVersion:26,oilTip:tip,brushTip:'flat-bristle',oilDepth:depth,oilGloss:.55,oilSpecular:.48,
+  impastoVersion:27,oilTip:tip,brushTip:'flat-bristle',oilDepth:depth,oilGloss:.55,oilSpecular:.48,
   oilLight:-135,oilCanvas:tip==='sketch',oilBristles:tip==='bristle'?.86:.72,oilSoftness:.18,
   oilPickup:.30,oilPressureLoad:true,oilMinLoad:0,oilMaxLoad:1,oilJitter:.035,
   tsEnabled:true,tsFollow:true,tsScaleX:x,tsScaleY:y,size,opacity,flow:1,hardness:1,

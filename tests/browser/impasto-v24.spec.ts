@@ -1,7 +1,7 @@
 import {chromium,expect,test} from '@playwright/test';
 
 for(const backend of ['cpu','legacy-webgl2','software-webgl','hardware-webgl'] as const){
- const version=backend==='legacy-webgl2'?24:26;
+ const version=backend==='legacy-webgl2'?24:27;
  const expectedBackend=backend==='legacy-webgl2'||backend==='hardware-webgl'?'webgl2':'cpu';
  const args=backend==='cpu'?['--disable-gpu','--disable-webgl']:backend==='hardware-webgl'?[]:['--use-angle=swiftshader','--enable-unsafe-swiftshader'];
  async function checkHardware(page:import('@playwright/test').Page){
@@ -45,6 +45,12 @@ for(const backend of ['cpu','legacy-webgl2','software-webgl','hardware-webgl'] a
     const lightStroke={...stroke,id:'light',color:'#233cff',points:points.map(p=>({...p,p:.22}))};
     const dry=sample([lightStroke]),medium=sample([{...stroke,points:points.map(p=>({...p,p:.52}))}]);
     const smear=sample([stroke,lightStroke]);
+    // Thick Flat at 31 px was the brush in the reported light-pressure trace.
+    const flat=stockPresets.find((p:{id:string})=>p.id==='oil-flat').settings;
+    const contact={...stroke,...brushStrokeMetadata(flat,true),id:'light-contact',size:31,impastoVersion:version,
+     points:[{x:66,y:118,p:.051}]};
+    const tap=sample([contact]);
+    const olderTap=sample([{...contact,impastoVersion:26}]);
     const coverage=(data:Uint8ClampedArray)=>data.reduce((sum,value,i)=>i%4===3?sum+value:sum,0);
     let highlights=0,shadeMin=255,shadeMax=0,peak=0,stack=0;
     for(let i=0;i<first.bytes.length;i+=4){
@@ -56,7 +62,7 @@ for(const backend of ['cpu','legacy-webgl2','software-webgl','hardware-webgl'] a
      stack=Math.max(stack,second.floats?.[i/4]??0);
     }
     return {backend:oilLightingBackend(),highlights,shading:shadeMax-shadeMin,peak,stack,
-     light:coverage(dry.bytes),medium:coverage(medium.bytes),firm:coverage(first.bytes),
+     tap:coverage(tap.bytes),olderTap:coverage(olderTap.bytes),light:coverage(dry.bytes),medium:coverage(medium.bytes),firm:coverage(first.bytes),
      freshBlue:smear.bytes.some((v,i)=>i%4===2&&smear.bytes[i+1]>64&&v>smear.bytes[i-2]),
      smeared:smear.bytes.some((v,i)=>v!==first.bytes[i]),image:first.color.toDataURL()};
    },version);
@@ -66,10 +72,17 @@ for(const backend of ['cpu','legacy-webgl2','software-webgl','hardware-webgl'] a
    expect(result.shading).toBeGreaterThan(20);
    expect(result.peak).toBeGreaterThan(.3);
    expect(result.stack).toBeGreaterThan(result.peak*1.6);
-   expect(result.light).toBe(0);
+   if(version>=27){
+    expect(result.tap).toBeGreaterThan(0);
+    expect(result.olderTap).toBe(0);
+    expect(result.light).toBeGreaterThan(0);
+    expect(result.light).toBeLessThan(result.firm*.2);
+   }else{
+    expect(result.light).toBe(0);
+    expect(result.freshBlue).toBe(false);
+   }
    expect(result.medium).toBeLessThan(result.firm*.8);
    expect(result.smeared).toBe(true);
-   expect(result.freshBlue).toBe(false);
   }finally{await browser.close();}
  });
 
