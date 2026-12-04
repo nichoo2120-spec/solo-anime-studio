@@ -16,7 +16,7 @@ export class RasterSceneDisplay{
  constructor(private request:()=>void,private allArtwork=false,private layerBitmap?:(layer:Layer,p:Project,renderer:LayerRenderer)=>Promise<ImageBitmap|undefined>){}
  private group(p:Project,renderer:LayerRenderer,stopLayerId?:string):Key|undefined{
   if(this.failed||this.disposed||p.width*p.height>16777216||typeof Worker==='undefined'||typeof OffscreenCanvas==='undefined'||typeof createImageBitmap==='undefined')return;
-  const layers:Layer[]=[];for(let i=p.layers.length-1;i>=0;i--){const layer=p.layers[i];if(layer.id===stopLayerId)break;if(!layer.visible||!layer.operations.length)continue;if(!this.allArtwork&&(layer.kind==='vector'||layer.operations.some(op=>op.kind==='vector'||op.kind==='stroke'&&displayCleanInk(op))))break;layers.push(layer);}
+  const layers:Layer[]=[];for(let i=p.layers.length-1;i>=0;i--){const layer=p.layers[i];if(layer.id===stopLayerId)break;if(!layer.visible||!layer.operations.length)continue;if(renderer.pendingLayerInput(layer,p)?.oil)break;if(!this.allArtwork&&(layer.kind==='vector'||layer.operations.some(op=>op.kind==='vector'||op.kind==='stroke'&&displayCleanInk(op))))break;layers.push(layer);}
   if(!layers.length||!this.allArtwork&&layers.length===1&&p.width*p.height<4194304)return;
   return {project:p,layers,renderer,revision:renderer.displayRevision,role:stopLayerId?'live':'idle'};
  }

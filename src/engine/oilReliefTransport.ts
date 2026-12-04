@@ -1,6 +1,7 @@
 import type {Stroke} from '../core/model';
 import type {RasterRegion} from './liveRaster';
 import type {StampDab} from './stampBrush';
+import {oilHeightTiles} from './oilHeightTiles';
 import {flatOilCarry} from './flatOilCarry';
 
 let headings: HTMLCanvasElement | undefined;
@@ -8,11 +9,11 @@ let headings: HTMLCanvasElement | undefined;
 // Let wet paint spread a little between neighbouring deposits. Exchange
 // height and pigment together and keep the same total amount inside the tip.
 function settleDeposit(from:number,to:number,incoming:Float32Array,original:Float32Array,
-                       outgoing:Float32Array,amount:Uint8ClampedArray,color?:Float32Array) {
+                       outgoing:Float32Array,amount:Uint8ClampedArray,color?:Float32Array,limit=255) {
  const a=incoming[from],b=incoming[to];
  if(Math.abs(a-b)<.04||!amount[from*4+3]||!amount[to*4+3])return;
  if(a<b){const index=from;from=to;to=index;}
- const transfer=Math.min(Math.abs(a-b)*.19,Math.max(0,255-original[to]+outgoing[to]-incoming[to]));
+ const transfer=Math.min(Math.abs(a-b)*.19,Math.max(0,limit-original[to]+outgoing[to]-incoming[to]));
  if(!transfer)return;
  if(color){
   const ratio=transfer/incoming[from];
@@ -32,12 +33,14 @@ export function dragOilRelief(s: Stroke, box: RasterRegion, dabs: StampDab[],
                               pigment?: HTMLCanvasElement, target?: CanvasRenderingContext2D, unlit = false) {
  const {x,y,width:w,height:h} = box;
  const amount = mask.getImageData(0,0,w,h).data;
- const relief = height.getContext('2d')!.getImageData(x,y,w,h);
+ const ctx=height.getContext('2d')!,relief=ctx.getImageData(x,y,w,h);
+ const tiles=(s.impastoVersion??0)>=24?oilHeightTiles(height):undefined;
+ const high=tiles?.read(ctx,box),limit=high?765:255;
  const size = w*h;
  const original = new Float32Array(size);
  let hasMaterial = false;
  for(let i=0,k=0;i<size;i++,k+=4) {
-  const value = relief.data[k]*relief.data[k+3]/255;
+  const value = high?high[i]*255:relief.data[k]*relief.data[k+3]/255;
   original[i] = value;
   if(value && amount[k+3]) hasMaterial = true;
  }
@@ -92,7 +95,7 @@ export function dragOilRelief(s: Stroke, box: RasterRegion, dabs: StampDab[],
     const xx=left+ox,yy=top+oy,j=yy*w+xx;
     if(xx<0||xx>=w||yy<0||yy>=h||j===i||!amount[j*4+3]) continue;
     const share=lift*weight*(ox?fx:1-fx)*(oy?fy:1-fy);
-    const transfer=Math.min(share,Math.max(0,255-original[j]-incoming[j]));
+    const transfer=Math.min(share,Math.max(0,limit-original[j]-incoming[j]));
     if(transfer<=0) continue;
     outgoing[i]+=transfer;
     incoming[j]+=transfer;
@@ -109,8 +112,8 @@ export function dragOilRelief(s: Stroke, box: RasterRegion, dabs: StampDab[],
  if(!moved) return false;
  if(smooth&&flat) {
   for(let py=0,i=0;py<h;py++) for(let px=0;px<w;px++,i++) {
-   if(px+1<w)settleDeposit(i,i+1,incoming,original,outgoing,amount,color);
-   if(py+1<h)settleDeposit(i,i+w,incoming,original,outgoing,amount,color);
+   if(px+1<w)settleDeposit(i,i+1,incoming,original,outgoing,amount,color,limit);
+   if(py+1<h)settleDeposit(i,i+w,incoming,original,outgoing,amount,color,limit);
   }
  }
  const updated=(i:number)=>original[i]-outgoing[i]+incoming[i];
@@ -118,10 +121,12 @@ export function dragOilRelief(s: Stroke, box: RasterRegion, dabs: StampDab[],
   for(let i=0,k=0;i<size;i++,k+=4) {
    if(!outgoing[i]&&!incoming[i]) continue;
    const v=updated(i);
+   if(high)high[i]=v/255;
    relief.data[k]=relief.data[k+1]=relief.data[k+2]=v;
    relief.data[k+3]=v>0?255:0;
   }
-  height.getContext('2d')!.putImageData(relief,x,y);
+  if(high)tiles!.write(ctx,box,relief,1,'replace',high);
+  ctx.putImageData(relief,x,y);
   return true;
  }
  const frame=target.getImageData(x,y,w,h),out=frame.data;

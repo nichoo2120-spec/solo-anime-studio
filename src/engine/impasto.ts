@@ -1,3 +1,5 @@
+import {lightOilV24} from './oilLightV24';
+import type {SweptOil} from './sweptOil';
 import type {Stroke} from '../core/model';
 import type {ImpastoControls} from '../core/impasto';
 import type {StampDab} from './stampBrush';
@@ -10,10 +12,12 @@ const surface=()=>document.createElement('canvas');
 const lanes={sketch:9,filbert:21,bristle:29,flat:17,highlight:13};
 let height:HTMLCanvasElement|undefined;
 let lit:HTMLCanvasElement|undefined;
+let sweptLighting:ImageData|undefined;
 
 /** The normal Paint dab plan still supplies position, angle, pressure and taper. */
 export function oilNib(s:ImpastoControls&{pressure?:boolean},pressure=1){
- if((s.impastoVersion??0)>=6&&s.pressure)return oilContact(s,pressure);
+ if((s.impastoVersion??0)>=21)return oilContact(s,1);
+ if((s.impastoVersion??0)>=20||(s.impastoVersion??0)>=6&&s.pressure)return oilContact(s,pressure);
  const rectangular=s.oilTip==='bristle'||s.oilTip==='flat';
  const softness=s.oilSoftness??.2,pickup=s.oilPickup??.08;
  const dry=(s.impastoVersion??0)>=2?1-Math.round(clamp(pressure)*8)/8:0;
@@ -47,10 +51,10 @@ function fit(c:HTMLCanvasElement,w:number,h:number){
 
 /** Bristle lanes are continuous polygons following the sampled centerline.
  * Each lane has its own spacing and height. The nib mask clips the ends. */
-function bristleHeight(s:Stroke,dabs:StampDab[],box:RasterRegion){
+function bristleHeight(s:Stroke,dabs:StampDab[],box:RasterRegion,swept?:SweptOil){
  const c=height??=surface(),ctx=fit(c,box.width,box.height);
- if((s.impastoVersion??0)>=6&&s.pressure){
-  sweepOilHeight(ctx,s,dabs,box);
+ if((s.impastoVersion??0)>=20||(s.impastoVersion??0)>=6&&s.pressure){
+  sweepOilHeight(ctx,s,dabs,box,swept);
   return c;
  }
  const body=s.oilDepth??.65,base=Math.round(115*body),sculpted=(s.impastoVersion??0)>=4;
@@ -215,11 +219,49 @@ function cpuLight(source:HTMLCanvasElement,rgb:number[],light:Light){
  return ctx.canvas;
 }
 
-export function shadeImpasto(mask:CanvasRenderingContext2D,s:Stroke,dabs:StampDab[],box:RasterRegion,heightOnly=false){
- const c=bristleHeight(s,dabs,box),angle=(s.oilLight??-135)*Math.PI/180;
- const sculpted=(s.impastoVersion??0)>=4,gain=s.impastoVersion===16&&s.pressure?1.9:(s.impastoVersion??0)>=17&&s.pressure?1.35:(s.impastoVersion??0)>=6&&s.pressure?1.18:sculpted?1.72:s.impastoVersion===3?1.44:1;
+// Use the same byte conversion in the worker and on reload. This lighting
+// model only applies to the new oil material.
+function sweptOilLight(source:HTMLCanvasElement,rgb:number[],light:Light,flexible=false){
+ const w=source.width,h=source.height,ctx=fit(lit??=surface(),w,h);
+ const data=source.getContext('2d')!.getImageData(0,0,w,h).data;
+ if(sweptLighting?.width!==w||sweptLighting.height!==h)sweptLighting=ctx.createImageData(w,h);
+ const out=sweptLighting.data;
+ const nx=light.x/255,ny=light.y/255;
+ const [red,green,blue]=rgb;
+ const threshold=flexible?.020:.026,maxSheen=flexible?.53:.44;
+ for(let y=0;y<h;y++){
+  const row=y*w,above=Math.max(0,y-1)*w,below=Math.min(h-1,y+1)*w;
+  const farAbove=Math.max(0,y-3)*w,farBelow=Math.min(h-1,y+3)*w;
+  const weave=light.weave*Math.sin((y+light.offsetY)*1.57)*.022;
+  for(let x=0;x<w;x++){
+   const i=(row+x)*4,level=data[i];
+   const slope=(data[(row+Math.min(w-1,x+1))*4]-data[(row+Math.max(0,x-1))*4])*nx+
+    (data[(below+x)*4]-data[(above+x)*4])*ny;
+   const shoulder=(data[(row+Math.min(w-1,x+3))*4]-data[(row+Math.max(0,x-3))*4])*nx+
+    (data[(farBelow+x)*4]-data[(farAbove+x)*4])*ny;
+   const grain=weave?weave*Math.sin((x+light.offsetX)*1.57):0;
+   const gloss=Math.max(0,-slope*.70-shoulder*.88-threshold);
+   const sheen=Math.min(maxSheen,gloss*1.30+gloss*gloss*3.4);
+   const tint=1+Math.max(-.22,Math.min(.14,-slope*.22-shoulder*.39+grain))+(level/255-.38)*light.jitter;
+   const base=tint*(1-sheen),reflection=255*sheen;
+   out[i]=red*base+reflection;
+   out[i+1]=green*base+reflection;
+   out[i+2]=blue*base+reflection;
+   out[i+3]=255;
+  }
+ }
+ ctx.putImageData(sweptLighting,0,0);
+ return ctx.canvas;
+}
+
+export function shadeImpasto(mask:CanvasRenderingContext2D,s:Stroke,dabs:StampDab[],box:RasterRegion,heightOnly=false,swept?:SweptOil,baseHeight?:HTMLCanvasElement){
+ const c=bristleHeight(s,dabs,box,swept),angle=(s.oilLight??-135)*Math.PI/180;
+ const sculpted=(s.impastoVersion??0)>=4,gain=(s.impastoVersion??0)>=21?1.04:s.impastoVersion===16&&s.pressure?1.9:(s.impastoVersion??0)>=17&&s.pressure?1.35:(s.impastoVersion??0)>=6&&s.pressure?1.18:sculpted?1.72:s.impastoVersion===3?1.44:1;
  const light={x:Math.cos(angle)*gain,y:Math.sin(angle)*gain,weave:s.oilCanvas?1:0,jitter:(s.impastoVersion??0)>=2?s.oilJitter??.065:0,offsetX:box.x,offsetY:box.y,sculpted};
  const color=parseInt(s.color.slice(1),16),rgb=[color>>16&255,color>>8&255,color&255];
- const colorLayer=heightOnly?c:((s.impastoVersion??0)>=18||typeof window!=='undefined')?gpuLight(c,rgb,light)??cpuLight(c,rgb,light):cpuLight(c,rgb,light);
- mask.globalCompositeOperation='source-in';mask.drawImage(colorLayer,0,0);mask.globalCompositeOperation='source-over';
+ const colorLayer=heightOnly?c:(s.impastoVersion??0)>=24?lightOilV24(c,rgb,s,box,baseHeight):(s.impastoVersion??0)>=21?sweptOilLight(c,rgb,light,(s.impastoVersion??0)>=22):((s.impastoVersion??0)>=18||typeof window!=='undefined')?gpuLight(c,rgb,light)??cpuLight(c,rgb,light):cpuLight(c,rgb,light);
+ mask.globalCompositeOperation='source-in';
+ if((s.impastoVersion??0)>=24&&!heightOnly)mask.drawImage(colorLayer,0,0,box.width,box.height,0,0,box.width,box.height);
+ else mask.drawImage(colorLayer,0,0);
+ mask.globalCompositeOperation='source-over';
 }

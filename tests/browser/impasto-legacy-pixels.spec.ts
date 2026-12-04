@@ -1,0 +1,37 @@
+import {createHash} from 'node:crypto';
+import {chromium,expect,test} from '@playwright/test';
+
+test('historical oil replays byte for byte',async ({baseURL})=>{
+ const browser=await chromium.launch({args:['--disable-gpu']});
+ try{
+ const page=await browser.newPage({baseURL});
+ await page.goto('/');
+ const bytes=await page.evaluate(async ()=>{
+  const load=(p:string)=>import(p);
+  const {activeLayer,newProject}=await load('/src/core/model.ts');
+  const {savedOilPresets:stockPresets}=await load('/tests/fixtures/saved-oil-presets.ts');
+  const {brushStrokeMetadata}=await load('/src/core/paintTips.ts');
+  const {LayerRenderer}=await load('/src/engine/renderer.ts');
+  const result=[];
+  const project=newProject('Saved gold',322,240),layer=activeLayer(project);
+  for(const p of stockPresets.filter((p:any)=>p.category==='Oil / Impasto')){
+   const fields={...brushStrokeMetadata(p.settings,true),kind:'stroke',tool:'brush',pressure:true,pressureWidth:true,response:1,opacity:1,size:76};
+   const patch={...fields,id:'001',color:'#bd8227',points:[{x:80,y:70,p:1},{x:85,y:171,p:1}]};
+   const drag={...fields,id:'002',color:'#2554c8',points:[{x:82,y:105,p:.35},{x:137,y:112,p:.34},{x:187,y:144,p:.4}]};
+   for(const version of [5,6]){
+    const saved=JSON.parse(JSON.stringify([patch,drag].map(s=>({...s,impastoVersion:version}))));
+    const render=new LayerRenderer(false);
+    const canvas=render.get({...layer,operations:saved},project);
+    const pixels=canvas.getContext('2d')!.getImageData(0,0,322,240).data;
+    result.push(Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',pixels))));
+   }
+  }
+  return result;
+ });
+ const digest=createHash('sha256');
+ for(const row of bytes)digest.update(Buffer.from(row));
+ // Captured on published 0.5.282 with Chromium software rasterization.
+ expect(digest.digest('hex')).toBe('d9c74af2159e0f3f2b9b5f7ab445dfa0108a82daced618d2f2928203a99c7bd3');
+ }finally{await browser.close();}
+
+});

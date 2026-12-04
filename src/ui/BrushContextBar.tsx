@@ -32,7 +32,7 @@ export function BrushContextBar({preset,library,eraser,menu,setMenu,openSettings
    <button type="button" ref={trigger} className="brush-bar-preset" data-current-brush-id={preset.id} data-current-brush-name={preset.name} data-current-brush-category={preset.category} aria-label="Choose brush" aria-haspopup="dialog" aria-expanded={menu==='picker'} title={preset.name} onClick={()=>{setDrop(undefined);setMenu(menu==='picker'?null:'picker');}}>
     <Brush size={13}/><span>{preset.name}</span><ChevronDown size={12}/>
    </button>
-   <BrushNumber name="Size" value={s.size} min={1} max={s.nature?500:150} step={.1} unit=" px" set={size=>patch({size})}/>
+   <BrushNumber name="Size" value={s.size} min={1} max={s.nature||(s.impastoVersion??0)>=20?500:150} step={.1} unit=" px" set={size=>patch({size})}/>
    <BrushNumber name="Opacity" value={Math.round(s.opacity*100)} unit="%" set={opacity=>patch({opacity:opacity/100})}/>
    {!eraser&&<BrushBlendToggle settings={s} patch={patch} shortcut={shortcut}/>}
    <button type="button" className="brush-bar-more" aria-label="Brush quick settings" aria-expanded={menu==='quick'} title="Brush quick settings · F4 for full settings" onClick={()=>setMenu(menu==='quick'?null:'quick')}><Ellipsis size={17}/></button>

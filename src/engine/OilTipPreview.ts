@@ -45,7 +45,9 @@ export class OilTipPreview {
   // Limit work even if the OS delivers many coalesced pen events together.
   const limit=Math.max(40,s.size*1.15);
   let first=s.points.length-1,travel=0;
-  const earliest=Math.max(0,accepted-1,first-31);
+  const flexible=(s.impastoVersion??0)>=22;
+  // Keep a few settled samples behind the tip to carry the direction into the patch.
+  const earliest=Math.max(0,accepted-(flexible?5:1),first-31);
   while(first>earliest&&travel<limit){
    const a=s.points[first],b=s.points[first-1];
    travel+=Math.hypot(a.x-b.x,a.y-b.y);
@@ -59,7 +61,10 @@ export class OilTipPreview {
   const w=Math.ceil(width*scale),h=Math.ceil(height*scale);
   const local={...tail,size:s.size*scale,points:tail.points.map(p=>({...p,x:(p.x-x)*scale,y:(p.y-y)*scale}))};
   const mask=context(this.mask,w,h);
-  drawStroke(mask,local,'final',undefined,false,true);
+  // Start with the contact mask. The reduced-resolution patch can shade
+  // the moving bristles without building a second height atlas on pen-down.
+  const unlit=s.impastoVersion!==23&&(s.impastoVersion??0)>=20&&(!flexible||travel<Math.max(3,s.size*.14));
+  drawStroke(mask,local,'final',undefined,false,true,unlit);
   const paint=context(this.paint,w,h);
   if(oilUsesPressureLoad(s)&&s.oilPickup){
    const read=context(this.pickup,w,h);
@@ -69,6 +74,22 @@ export class OilTipPreview {
    paint.globalAlpha=s.opacity;
    paint.drawImage(this.mask,0,0);
    paint.globalAlpha=1;
+  }
+  if(flexible&&first>0&&accepted>first){
+   // This patch overlaps exact paint behind the tip. Feather its artificial
+   // starting cap so the overlap cannot stamp a crosswise rim onto the stroke.
+   const origin=local.points[0],ahead=local.points[Math.min(3,local.points.length-1)];
+   const dx=ahead.x-origin.x,dy=ahead.y-origin.y,step=Math.hypot(dx,dy);
+   if(step>0){
+    const span=Math.min(local.size*.30,step*1.25);
+    const gradient=paint.createLinearGradient(origin.x,origin.y,origin.x+dx*span/step,origin.y+dy*span/step);
+    gradient.addColorStop(0,'transparent');
+    gradient.addColorStop(1,'#000');
+    paint.globalCompositeOperation='destination-in';
+    paint.fillStyle=gradient;
+    paint.fillRect(0,0,w,h);
+    paint.globalCompositeOperation='source-over';
+   }
   }
   context(this.under,width,height).drawImage(display,x,y,width,height,0,0,width,height);
   display.getContext('2d')!.drawImage(this.paint,0,0,width*scale,height*scale,x,y,width,height);

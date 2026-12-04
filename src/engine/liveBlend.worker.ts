@@ -1,4 +1,8 @@
 import {isBrushBlendVersion} from '../core/brushBlend';
+import type {ImpastoControls} from '../core/impasto';
+import {oilContact} from './oilContact';
+import {warmOilLighting} from './oilLightV24';
+import {OilHeightTiles,setOilHeightTiles,type OilHeightTileData} from './oilHeightTiles';
 import {nativePixelsDiffer} from './nativePixelDelta';
 import type {Point,Stroke} from '../core/model';
 import {compositePaintStroke,strokeRasterBounds} from './paintCompositing';
@@ -11,19 +15,25 @@ import {strokeGeometry} from './strokeGeometry';
 import {finalGeometry} from './geometryCache';
 import {applyNativeBrushMix} from './nativeBrushMix';
 import {resetPigmentMix} from './pigmentMix';
-import {drawStroke} from './renderer';
+import {drawStroke,LayerRenderer} from './renderer';
+import type {OilLayerHistory} from './LiveBlendWorker';
+import {newProject,type Layer,type Project} from '../core/model';
 import {resetDryBristleV3MixModel} from './dryBristleV3';
 import type {RasterRegion} from './liveRaster';
 Object.defineProperty(globalThis,'document',{value:{createElement:(tag:string)=>{if(tag!=='canvas')throw Error('Unsupported worker element');return new OffscreenCanvas(1,1);}}});
-type Message={kind:'begin'|'update'|'cancel';token:number;serial:number;width:number;height:number;base?:ImageBitmap;oilPigment?:ImageBitmap;oilHeight?:ImageBitmap;readFrequently?:boolean;nativeDelta?:boolean;basePixels?:Uint8ClampedArray;deltaPixels?:Uint8ClampedArray;deltaRegion?:RasterRegion;seeded?:boolean;compactReplies?:boolean;blendSample?:BlendSampleSource;reuseSurfaces?:boolean;stroke?:Stroke;pointDelta?:Point[];resetPoints?:boolean;reuseBitmap?:boolean;final?:boolean};
+type Message={kind:'begin'|'update'|'cancel'|'warm-oil';oilControls?:ImpastoControls;token:number;serial:number;width:number;height:number;base?:ImageBitmap;blankOil?:boolean;oilPigment?:ImageBitmap;oilHeight?:ImageBitmap;oilFloat?:OilHeightTileData;oilHistory?:OilLayerHistory;readFrequently?:boolean;nativeDelta?:boolean;basePixels?:Uint8ClampedArray;deltaPixels?:Uint8ClampedArray;deltaRegion?:RasterRegion;seeded?:boolean;compactReplies?:boolean;blendSample?:BlendSampleSource;reuseSurfaces?:boolean;stroke?:Stroke;pointDelta?:Point[];resetPoints?:boolean;reuseBitmap?:boolean;final?:boolean;priorityFinal?:boolean};
 const worker=self as unknown as {onmessage:(e:MessageEvent<Message>)=>void;postMessage:(data:unknown,transfer?:Transferable[])=>void};
 let surfaceMode:boolean|undefined;
 let token=0,base:OffscreenCanvas|undefined,target:OffscreenCanvas|undefined,region:RasterRegion|undefined;
 let deltaSupport:RasterRegion|undefined,deltaRegion:RasterRegion|undefined;
 let deltaBase:Uint8ClampedArray|undefined,deltaRead:OffscreenCanvas|undefined,deltaMask:OffscreenCanvas|undefined,deltaPaint:OffscreenCanvas|undefined;
 let pigmentPoints=0;
-let oilPreviewKey:string|undefined;
+let blankOil=false;
+let blankOilPatch:OffscreenCanvas|undefined;
+let oilPreviewKey:string|undefined,oilPreviewRegion:RasterRegion|undefined;
+let oilPreviewDelivery:Promise<void>|undefined;
 let oilPigment:HTMLCanvasElement|undefined,oilHeight:HTMLCanvasElement|undefined;
+let retainedOil:{key:string;layer:Layer;project:Project;renderer:LayerRenderer}|undefined;
 let compactReplies=false,lastPixels:Uint8ClampedArray|undefined;
 let nativeMask:OffscreenCanvas|undefined;let nativeStrokeRaster:LiveStrokeRaster|undefined;
 let activeStroke:Stroke|undefined,activeStrokeToken=0;
@@ -59,8 +69,17 @@ function mixPreviewGeometryStroke(stroke:Stroke):Stroke{
 worker.onmessage=async({data:j})=>{
  let pendingBitmaps:ImageBitmap[]=[];
  try{
+  if(j.kind==='warm-oil'){
+   if(j.oilControls){
+    oilContact(j.oilControls,1);
+    oilContact(j.oilControls,1,true);
+    warmOilLighting(j.oilControls.impastoVersion);
+   }
+   return;
+  }
   if(j.kind!=='update'){
-   oilPigment=oilHeight=undefined;oilPreviewKey=undefined;
+   blankOil=!!j.blankOil;
+   oilPigment=oilHeight=undefined;oilPreviewKey=undefined;oilPreviewRegion=undefined;oilPreviewDelivery=undefined;
    activeStroke=undefined;activeStrokeToken=0;characterPreviewKey=undefined;characterMaskBounds=undefined;
    compactReplies=!!j.compactReplies;pigmentPoints=0;
    if(j.basePixels){if(lastPixels?.length===j.basePixels.length)lastPixels.set(j.basePixels);else lastPixels=j.basePixels.slice();}else if(j.kind!=='cancel'||!j.reuseSurfaces)lastPixels=undefined;
@@ -68,7 +87,7 @@ worker.onmessage=async({data:j})=>{
    for(const c of [deltaRead,deltaMask,deltaPaint])if(c)c.width=c.height=0;deltaRead=deltaMask=deltaPaint=undefined;
    resetWetSmudgeCaches();resetGentleBlend();resetSilkBlend();resetBrushBlend();setLiveBlendSample(j.kind==='begin'?j.blendSample:undefined);if(target)resetPigmentMix(target as unknown as HTMLCanvasElement,true);nativeStrokeRaster?.reset();token=j.token;region=undefined;
    if(nativeMask)nativeMask.getContext('2d')!.reset();
-   if(j.kind==='cancel'){if(!j.reuseSurfaces){if(target)resetPigmentMix(target as unknown as HTMLCanvasElement);for(const c of [base,target,nativeMask])if(c)c.width=c.height=0;base=target=nativeMask=undefined;nativeStrokeRaster=undefined;lastPixels=undefined;surfaceMode=undefined;}return;}
+   if(j.kind==='cancel'){if(!j.reuseSurfaces){retainedOil?.renderer.clear();retainedOil=undefined;blankOilPatch=undefined;if(target)resetPigmentMix(target as unknown as HTMLCanvasElement);for(const c of [base,target,nativeMask])if(c)c.width=c.height=0;base=target=nativeMask=undefined;nativeStrokeRaster=undefined;lastPixels=undefined;surfaceMode=undefined;}return;}
    const readFrequently=j.nativeDelta||j.readFrequently!==false;
    if(!base||!target||base.width!==j.width||base.height!==j.height||surfaceMode!==readFrequently){
     if(target)resetPigmentMix(target as unknown as HTMLCanvasElement);if(base)base.width=base.height=0;if(target)target.width=target.height=0;
@@ -76,7 +95,7 @@ worker.onmessage=async({data:j})=>{
    }
    const baseContext=base.getContext('2d',{willReadFrequently:readFrequently})!,targetContext=target.getContext('2d',{willReadFrequently:readFrequently})!;
    if(j.nativeDelta&&j.basePixels){const pixels=baseContext.createImageData(j.width,j.height);pixels.data.set(j.basePixels);baseContext.putImageData(pixels,0,0);targetContext.putImageData(pixels,0,0);}
-   else{baseContext.clearRect(0,0,j.width,j.height);targetContext.clearRect(0,0,j.width,j.height);baseContext.drawImage(j.base!,0,0);targetContext.drawImage(j.base!,0,0);}j.base?.close();
+   else if(!blankOil){baseContext.clearRect(0,0,j.width,j.height);targetContext.clearRect(0,0,j.width,j.height);if(j.base){baseContext.drawImage(j.base,0,0);targetContext.drawImage(j.base,0,0);}}j.base?.close();
    const oilPlane=(image?:ImageBitmap)=>{
     if(!image)return;
     const plane=new OffscreenCanvas(j.width,j.height);
@@ -85,6 +104,21 @@ worker.onmessage=async({data:j})=>{
     return plane as unknown as HTMLCanvasElement;
    };
    oilPigment=oilPlane(j.oilPigment);oilHeight=oilPlane(j.oilHeight);
+   if(oilHeight&&j.oilFloat)setOilHeightTiles(oilHeight,new OilHeightTiles(j.oilFloat));
+   if(j.oilHistory){
+    const {key,retain,operations,pickup}=j.oilHistory;
+    if(retainedOil?.key!==key){
+     retainedOil?.renderer.clear();
+     const project=newProject('Oil paint',j.width,j.height);
+     retainedOil={key,project,layer:project.layers[0],renderer:new LayerRenderer(false)};
+    }
+    const {layer:previous,project,renderer}=retainedOil;
+    if(retain>previous.operations.length)throw Error('Oil material history prefix unavailable');
+    const layer={...previous,operations:[...previous.operations.slice(0,retain),...operations]};
+    retainedOil.layer=layer;
+    if(pickup)oilPigment=renderer.getOilPigment(layer,project);
+    oilHeight=renderer.getImpastoHeight(layer,project);
+   }
    if(j.nativeDelta){deltaRead=new OffscreenCanvas(j.basePixels?1:j.width,j.basePixels?1:j.height);const read=deltaRead.getContext('2d',{willReadFrequently:true})!;if(j.deltaPixels||j.basePixels)deltaBase=j.deltaPixels??j.basePixels;else{read.drawImage(base,0,0);deltaBase=read.getImageData(0,0,j.width,j.height).data;deltaRead.width=deltaRead.height=1;}deltaMask=new OffscreenCanvas(1,1);deltaPaint=new OffscreenCanvas(1,1);}
    return;
   }
@@ -155,20 +189,41 @@ worker.onmessage=async({data:j})=>{
   }else if((s.impastoVersion??0)>=18){
    const key=JSON.stringify(s.points);
    if(j.final&&oilPreviewKey===key){
-    worker.postMessage({token:j.token,serial:j.serial,unchanged:true,final:true});
+    if(j.priorityFinal)await oilPreviewDelivery;
+    if(j.token===token)worker.postMessage({token:j.token,serial:j.serial,unchanged:true,final:true});
     return;
    }
    oilPreviewKey=key;
+   const geometry=finalGeometry(s),footprint=strokeRasterBounds(s,target.width,target.height,geometry);
+   r=finiteRegion(union(j.priorityFinal?oilPreviewRegion??region:region,footprint),target.width,target.height,fullBounds);
+   oilPreviewRegion=r;
+   region=footprint;
+   if(blankOil){
+    const patch=blankOilPatch??=new OffscreenCanvas(r.width,r.height);
+    if(patch.width!==r.width)patch.width=r.width;
+    if(patch.height!==r.height)patch.height=r.height;
+    const mask=patch.getContext('2d')! as unknown as CanvasRenderingContext2D;
+    mask.resetTransform();
+    mask.clearRect(0,0,r.width,r.height);
+    mask.save();
+    mask.translate(-r.x,-r.y);
+    mask.beginPath();
+    mask.rect(footprint.x,footprint.y,footprint.width,footprint.height);
+    mask.clip();
+    mask.globalAlpha=s.opacity;
+    drawStroke(mask,s,'final',geometry,false,true);
+    mask.restore();
+    const bitmap=patch.transferToImageBitmap();
+    worker.postMessage({token:j.token,serial:j.serial,bitmap,region:r,final:j.final},[bitmap]);
+    return;
+   }
    if(!nativeMask||nativeMask.width!==target.width||nativeMask.height!==target.height)nativeMask=new OffscreenCanvas(target.width,target.height);
    const mask=nativeMask.getContext('2d')! as unknown as CanvasRenderingContext2D;
-   const geometry=finalGeometry(s),footprint=strokeRasterBounds(s,target.width,target.height,geometry);
-   r=finiteRegion(union(region,footprint),target.width,target.height,fullBounds);
    mask.clearRect(r.x,r.y,r.width,r.height);
-   drawStroke(mask,s,'final',geometry,false,true);
+   drawStroke(mask,s,'final',geometry,false,true,false,(s.impastoVersion??0)>=24?oilHeight:undefined);
    tc.clearRect(r.x,r.y,r.width,r.height);
    tc.drawImage(bc,r.x,r.y,r.width,r.height,r.x,r.y,r.width,r.height);
-   compositePaintStroke(tc,nativeMask as unknown as HTMLCanvasElement,s,0,0,footprint,bc,oilPigment,oilHeight);
-   region=footprint;
+   compositePaintStroke(tc,nativeMask as unknown as HTMLCanvasElement,s,0,0,footprint,bc,oilPigment,oilHeight,false,geometry);
   }else if(!!s.nativeMixVersion||(s.paintTipVersion===2||s.dryBristleVersion===3)&&s.brushTip!=='color-blender'){
    if(!nativeMask||nativeMask.width!==target.width||nativeMask.height!==target.height){nativeMask=new OffscreenCanvas(target.width,target.height);nativeStrokeRaster??=new LiveStrokeRaster();}
    // Rebuild the canonical final mask, but retain carried pigment: contacts
@@ -203,6 +258,18 @@ worker.onmessage=async({data:j})=>{
    compositePaintStroke(tc,bc,s,0,0,r,bc);
   }
   r=finiteRegion(r,target.width,target.height,fullBounds);
+  if((s.impastoVersion??0)>=21&&!isBrushBlendVersion(s.brushBlendVersion)&&!s.silkBlendVersion){
+   // Reuse an identical preview's transfer on release. The window keeps
+   // the bitmap until the final message confirms that it has the same samples.
+   const {x,y,width,height}=r,replyRegion=r;
+   const delivery=createImageBitmap(target,x,y,width,height).then(bitmap=>{
+    if(j.token!==token){bitmap.close();return;}
+    worker.postMessage({token:j.token,serial:j.serial,bitmap,region:replyRegion,final:j.final},[bitmap]);
+   });
+   if(!j.final)oilPreviewDelivery=delivery;
+   await delivery;
+   return;
+  }
   if(deltaBase){
    const support=ownershipBounds(),old=deltaSupport;
    // A retained compact mask already owns unchanged historical support.

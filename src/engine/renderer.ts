@@ -4,6 +4,7 @@ import {decodeBlendSample,hasBlendSample} from './brushBlend';
 import {resetPigmentMix} from './pigmentMix';
 import {cameraAt,cameraMatrix,layerDepth} from '../animation/sceneCamera';
 import {artworkAtOrigin,shotFrame,type ShotFrame} from '../core/shotFrame';
+import {OilHeightTiles,oilHeightTiles,setOilHeightTiles} from './oilHeightTiles';
 import {HistoryTiles} from './HistoryTiles';
 import {dryRasterPadding} from '../core/dryBrush';
 import {resetDryBristleV3MixModel} from './dryBristleV3';
@@ -34,7 +35,7 @@ export function paintVectorLayer(ctx:CanvasRenderingContext2D,layer:Layer){
  const c=vectorSurface??=makeCanvas(ctx.canvas.width,ctx.canvas.height);if(c.width!==ctx.canvas.width)c.width=ctx.canvas.width;if(c.height!==ctx.canvas.height)c.height=ctx.canvas.height;const vc=context(c);vc.resetTransform();vc.clearRect(0,0,c.width,c.height);vc.setTransform(ctx.getTransform());for(const op of layer.operations)if(op.kind==='vector')drawVector(vc,op);ctx.save();ctx.resetTransform();ctx.globalAlpha=layer.opacity;ctx.globalCompositeOperation=blendOperation(layer.blend);ctx.drawImage(c,0,0);ctx.restore();
 }
 export function polygonPath(ctx:CanvasRenderingContext2D,points:Point[]){ctx.beginPath();points.forEach((p,i)=>i?ctx.lineTo(p.x,p.y):ctx.moveTo(p.x,p.y));ctx.closePath();}
-export function drawStroke(ctx:CanvasRenderingContext2D,s:Stroke,phase:'live'|'final'='final',geometry?:ReturnType<typeof strokeGeometry>,heightOnly=false,deposit=false,unlit=false){
+export function drawStroke(ctx:CanvasRenderingContext2D,s:Stroke,phase:'live'|'final'='final',geometry?:ReturnType<typeof strokeGeometry>,heightOnly=false,deposit=false,unlit=false,baseHeight?:HTMLCanvasElement){
  if(phase==='final'&&s.nativeMixVersion===3&&s.dryBristleVersion===3)resetDryBristleV3MixModel(s);
  if(s.rasterTransformVersion===1&&s.transform&&!preservesFlowContour(s)){const c=reflectedSurface??=makeCanvas(ctx.canvas.width,ctx.canvas.height);if(c.width!==ctx.canvas.width)c.width=ctx.canvas.width;if(c.height!==ctx.canvas.height)c.height=ctx.canvas.height;const cc=c.getContext('2d')!;cc.clearRect(0,0,c.width,c.height);drawStroke(cc,{...s,id:s.rasterSourceId??s.id,transform:undefined,rasterTransformVersion:undefined},phase,geometry,heightOnly,deposit,unlit);ctx.save();ctx.transform(...s.transform);ctx.drawImage(c,0,0);ctx.restore();return;}
  if(s.perspective){
@@ -47,7 +48,7 @@ export function drawStroke(ctx:CanvasRenderingContext2D,s:Stroke,phase:'live'|'f
   // Lift the light end of the response while keeping each authored pressure channel.
   s={...s,response:Math.max(.1,(s.response??1)*.45)};
  }
- if(s.stampVersion===1){drawStampStroke(ctx,s,geometry??finalGeometry(s),undefined,undefined,heightOnly,deposit,unlit);return;
+ if(s.stampVersion===1){drawStampStroke(ctx,s,geometry??finalGeometry(s),undefined,undefined,heightOnly,deposit,unlit,baseHeight);return;
  }
  if(s.transform){ctx.save();ctx.transform(...s.transform);drawStroke(ctx,{...s,transform:undefined},phase,geometry,heightOnly,deposit,unlit);ctx.restore();return;}
  if((s.dryBristleVersion===1||s.dryBristleVersion===2||s.dryBristleVersion===3)){drawModernStroke(ctx,s,phase,geometry);return;}
@@ -88,33 +89,59 @@ export class LayerRenderer {
    previous.operations.length<=layer.operations.length&&previous.operations.every((op,i)=>op===layer.operations[i])
    ?previous.operations.length:0;
   if(prefix&&previous)ctx.drawImage(previous.canvas,0,0);
-  const scratch=makeCanvas(p.width,p.height),mask=scratch.getContext('2d')!;
+  const inherited=prefix&&previous?oilHeightTiles(previous.canvas):undefined;
+  let floats=inherited?new OilHeightTiles(inherited.snapshot()):undefined;
+  const scratch=makeCanvas(p.width,p.height),mask=scratch.getContext('2d',layer.operations.some(op=>op.kind==='stroke'&&(op.impastoVersion??0)>=24)?{willReadFrequently:true}:undefined)!;
   for(let i=prefix;i<layer.operations.length;i++){
    const op=layer.operations[i];
    if(op.kind==='stroke'){
     if(op.worldStroke&&!this.strokeMeetsPage(op,p))continue;
     mask.clearRect(0,0,p.width,p.height);
     const oil=!!op.impastoVersion&&!op.brushBlendVersion;
+    if(oil&&(op.impastoVersion??0)<24)floats=undefined;
+    if(oil&&(op.impastoVersion??0)>=24){
+     floats??=new OilHeightTiles();
+     setOilHeightTiles(plane,floats);
+    }
     if(oil&&(op.impastoVersion??0)>=12&&op.pressure&&op.oilPressureLoad!==false&&op.oilPickup){
      const geometry=finalGeometry(op);
      flattenOilHeight(ctx,op,geometry,strokeRasterBounds(op,p.width,p.height,geometry));
     }
     drawStroke(mask,op,'final',undefined,oil);
+    if(floats){
+     const bounds=strokeRasterBounds(op,p.width,p.height);
+     if(bounds.width&&bounds.height){
+      floats??=new OilHeightTiles();
+      floats.write(ctx,bounds,mask.getImageData(bounds.x,bounds.y,bounds.width,bounds.height),op.opacity,oil?'add':'erase');
+     }
+    }
     ctx.save();ctx.globalAlpha=op.opacity;
     ctx.globalCompositeOperation=oil?'source-over':'destination-out';
     ctx.drawImage(scratch,0,0);ctx.restore();
    }else if(op.kind==='clear'){
+    if(floats){
+     mask.clearRect(0,0,p.width,p.height);
+     polygonPath(mask,op.polygon);
+     mask.fill();
+     floats.write(ctx,{x:0,y:0,width:p.width,height:p.height},mask.getImageData(0,0,p.width,p.height),1,'erase');
+    }
     ctx.save();ctx.globalCompositeOperation='destination-out';
     polygonPath(ctx,op.polygon);ctx.fill();ctx.restore();
-   }else if(op.kind==='transform')applyTransform(plane,op.polygon,op.matrix);
+   }else if(op.kind==='transform'){floats=undefined;applyTransform(plane,op.polygon,op.matrix);}
    else if(op.kind==='fill'||op.kind==='image'){
     const bitmap=this.bitmaps.get(op.png);
     if(!bitmap||op.kind==='fill'&&op.under)continue;
     const origin=op.kind==='fill'?bitmapOrigin(p,op):undefined;
+    if(floats){
+     mask.clearRect(0,0,p.width,p.height);
+     mask.drawImage(bitmap,origin?.x??0,origin?.y??0);
+     floats.write(ctx,{x:0,y:0,width:p.width,height:p.height},mask.getImageData(0,0,p.width,p.height),1,'erase');
+    }
     ctx.save();ctx.globalCompositeOperation='destination-out';
     ctx.drawImage(bitmap,origin?.x??0,origin?.y??0);ctx.restore();
    }
   }
+  setOilHeightTiles(plane,floats);
   this.heightPlanes.set(layer.operations,plane);
   this.latestHeight.set(first,{operations:layer.operations,canvas:plane});
   return plane;
@@ -144,7 +171,7 @@ export class LayerRenderer {
   entry.tiles.paint(ctx,{x,y,width:right-x,height:bottom-y},live);ctx.restore();
  }
  displayRevision=0;
- private pendingLayer?:{layer:Layer;project:Project;stroke:Stroke;base:HTMLCanvasElement;preview:HTMLCanvasElement;done:Promise<HTMLCanvasElement|undefined>};
+ private pendingLayer?:{layer:Layer;project:Project;stroke:Stroke;base:HTMLCanvasElement;preview:HTMLCanvasElement;done:Promise<HTMLCanvasElement|undefined>;display?:()=>HTMLCanvasElement};
  private finalWorker?:Worker;private finalSerial=0;
  private pendingFinal?:{token:number;stroke:Stroke;layer:string;width:number;height:number;preview:LayerRenderer;request:()=>void;done:Promise<void>;resolve:()=>void;timer:ReturnType<typeof setTimeout>};
  private scratch?:HTMLCanvasElement;private caches=new Map<string,{layer:Layer;canvas:HTMLCanvasElement;frame?:string}>();private bitmaps=new Map<string,HTMLImageElement|ImageBitmap>();private decodedBitmaps=new Set<ImageBitmap>();
@@ -222,14 +249,14 @@ export class LayerRenderer {
  private failedFinal(){const request=this.pendingFinal?.request;this.cancelFinal();this.finalWorker?.terminate();this.finalWorker=undefined;request?.();}
  /** A temporary renderer serves only on-screen drawing. Canonical get(), PNG
   * export, transforms and saves can never receive provisional pencil pixels. */
- getDisplay(layer:Layer,p:Project){const pending=this.pendingLayer,cached=this.caches.get(layer.id);if(pending&&pending.layer.id===layer.id&&pending.project.id===p.id&&pending.project.width===p.width&&pending.project.height===p.height&&pending.layer.operations.length===layer.operations.length&&pending.layer.operations.every((o,i)=>o===layer.operations[i])&&cached?.layer.operations!==layer.operations)return pending.preview;const job=this.pendingFinal;return job&&job.layer===layer.id&&job.width===p.width&&job.height===p.height&&layer.operations.includes(job.stroke)?job.preview.get(layer,p):this.get(layer,p);}
+ getDisplay(layer:Layer,p:Project){const pending=this.pendingLayer,cached=this.caches.get(layer.id);if(pending&&pending.layer.id===layer.id&&pending.project.id===p.id&&pending.project.width===p.width&&pending.project.height===p.height&&pending.layer.operations.length===layer.operations.length&&pending.layer.operations.every((o,i)=>o===layer.operations[i])&&cached?.layer.operations!==layer.operations)return pending.display?.()??pending.preview;const job=this.pendingFinal;return job&&job.layer===layer.id&&job.width===p.width&&job.height===p.height&&layer.operations.includes(job.stroke)?job.preview.get(layer,p):this.get(layer,p);}
  /** Provisional display pixels stay separate until the worker returns a
   * complete canonical layer. Exports and synchronous get() never use them. */
- deferLayerResult(layer:Layer,p:Project,stroke:Stroke,base:HTMLCanvasElement,preview:HTMLCanvasElement,done:Promise<HTMLCanvasElement|undefined>,request:()=>void,onFinal?:(result:HTMLCanvasElement|undefined)=>void,canonicalBase?:()=>HTMLCanvasElement){
-  const job={layer,project:p,stroke,base,preview,done};this.pendingLayer=job;
+ deferLayerResult(layer:Layer,p:Project,stroke:Stroke,base:HTMLCanvasElement,preview:HTMLCanvasElement,done:Promise<HTMLCanvasElement|undefined>,request:()=>void,onFinal?:(result:HTMLCanvasElement|undefined)=>void,canonicalBase?:()=>HTMLCanvasElement,display?:()=>HTMLCanvasElement){
+  const job={layer,project:p,stroke,base,preview,done,display};this.pendingLayer=job;
   done.then(result=>{try{onFinal?.(result);}catch(error){console.warn('Frame guide preview unavailable:',error);}if(this.pendingLayer===job)this.pendingLayer=undefined;if(result){const old=this.adoptLayerResult(layer,p,stroke,canonicalBase?.()??base,result);if(old)old.width=old.height=0;else if(![...this.caches.values()].some(c=>c.canvas===result))result.width=result.height=0;}request();});
  }
- pendingLayerInput(layer:Layer,p:Project){const job=this.pendingLayer;return job&&job.project.id===p.id&&job.project.width===p.width&&job.project.height===p.height&&job.layer.id===layer.id&&job.layer.operations.length===layer.operations.length&&job.layer.operations.every((op,i)=>op===layer.operations[i])?{preview:job.preview,done:job.done}:undefined;}
+ pendingLayerInput(layer:Layer,p:Project){const job=this.pendingLayer;return job&&job.project.id===p.id&&job.project.width===p.width&&job.project.height===p.height&&job.layer.id===layer.id&&job.layer.operations.length===layer.operations.length&&job.layer.operations.every((op,i)=>op===layer.operations[i])?{preview:job.display?.()??job.preview,display:job.display,done:job.done,oil:!!job.stroke.impastoVersion&&!job.stroke.brushBlendVersion}:undefined;}
  hasPendingLayerResult(){return !!this.pendingLayer;}
  whenSettled(){return Promise.all([this.pendingLayer?.done,this.pendingFinal?.done]).then(()=>undefined);}
  /** A new stroke must pick up exact previous paint, never a provisional layer.
@@ -281,7 +308,7 @@ export class LayerRenderer {
   for(const layer of p.layers)if(layer.visible&&!layer.reference&&layer.operations.length){
    let source=overrides?.get(layer.id),cached=this.caches.get(layer.id);const pending=this.pendingLayer;
    if(!source&&cached&&matches(layer,cached))source=cached.canvas;
-   if(!source&&pending&&pending.project.id===p.id&&matches(layer,{layer:pending.layer,canvas:pending.preview}))source=pending.preview;
+   if(!source&&pending&&pending.project.id===p.id){const canvas=pending.display?.()??pending.preview;if(matches(layer,{layer:pending.layer,canvas}))source=canvas;}
    if(!source)source=this.celRasters.find(entry=>matches(layer,entry))?.canvas;
    if(!source||source.width!==p.width||source.height!==p.height)return undefined;sources.set(layer.id,source);
   }
@@ -339,11 +366,14 @@ export class LayerRenderer {
   const canvas=cached&&cached.canvas.width===p.width&&cached.canvas.height===p.height?cached.canvas:makeCanvas(p.width,p.height),ctx=context(canvas),capture=incremental||!cached&&layer.operations.length===1;let scratch:HTMLCanvasElement|undefined,start=incremental&&cached?cached.layer.operations.length:0;
   if(!incremental){const checkpoint=this.checkpoints.filter(c=>c.id===layer.id&&c.canvas.width===p.width&&c.canvas.height===p.height&&c.operations.length<=layer.operations.length&&c.operations.every((o,i)=>o===layer.operations[i])).sort((a,b)=>b.operations.length-a.operations.length)[0];ctx.clearRect(0,0,p.width,p.height);if(checkpoint){ctx.drawImage(checkpoint.canvas,0,0);start=checkpoint.operations.length;this.checkpoints.splice(this.checkpoints.indexOf(checkpoint),1);this.checkpoints.push(checkpoint);}}
   if(!incremental&&!start)start=this.paintOriginalBounds(ctx,layer,p);
-  try{for(let i=start;i<layer.operations.length;i++){const op=layer.operations[i];if(op.kind==='stroke'&&op.nativeMixVersion===3)resetPigmentMix(canvas,true);if(capture)this.beforeOperation(layer,canvas,i);else this.replayed++;if(op.kind==='stroke'&&op.worldStroke&&!this.strokeMeetsPage(op,p)){/* Stroke is outside the original page. */}else if(op.kind==='stroke'){const ready=this.strokeRasters.get(op),natureRegion=op.natureVersion===1&&!op.brushBlendVersion?strokeRasterBounds(op,p.width,p.height):undefined;let source:HTMLCanvasElement,sourceX=0,sourceY=0;if(ready&&ready.width===p.width&&ready.height===p.height){source=ready.canvas as HTMLCanvasElement;sourceX=ready.x;sourceY=ready.y;this.strokeRasters.delete(op);this.strokeRasters.set(op,ready);}else{scratch??=this.scratch??=makeCanvas(p.width,p.height);if(scratch.width!==p.width)scratch.width=p.width;if(scratch.height!==p.height)scratch.height=p.height;const sc=context(scratch);if(natureRegion)sc.clearRect(natureRegion.x,natureRegion.y,natureRegion.width,natureRegion.height);else sc.clearRect(0,0,p.width,p.height);if(op.silkBlendVersion!==1&&op.silkBlendVersion!==2)drawStroke(sc,op,'final',undefined,false,!op.brushBlendVersion,this.pigmentOnly&&!op.brushBlendVersion);source=scratch;}
+  try{for(let i=start;i<layer.operations.length;i++){const op=layer.operations[i];if(op.kind==='stroke'&&op.nativeMixVersion===3)resetPigmentMix(canvas,true);if(capture)this.beforeOperation(layer,canvas,i);else this.replayed++;if(op.kind==='stroke'&&op.worldStroke&&!this.strokeMeetsPage(op,p)){/* Stroke is outside the original page. */}else if(op.kind==='stroke'){const oilV24=(op.impastoVersion??0)>=24&&!op.brushBlendVersion;
+    const materialLayer=oilV24&&i?{...layer,operations:layer.operations.slice(0,i)}:undefined;
+    const materialHeight=materialLayer?this.getImpastoHeight(materialLayer,p):undefined;
+    const ready=this.strokeRasters.get(op),natureRegion=op.natureVersion===1&&!op.brushBlendVersion?strokeRasterBounds(op,p.width,p.height):undefined;let source:HTMLCanvasElement,sourceX=0,sourceY=0;if(ready&&ready.width===p.width&&ready.height===p.height){source=ready.canvas as HTMLCanvasElement;sourceX=ready.x;sourceY=ready.y;this.strokeRasters.delete(op);this.strokeRasters.set(op,ready);}else{scratch??=this.scratch??=makeCanvas(p.width,p.height);if(scratch.width!==p.width)scratch.width=p.width;if(scratch.height!==p.height)scratch.height=p.height;const sc=context(scratch);if(natureRegion)sc.clearRect(natureRegion.x,natureRegion.y,natureRegion.width,natureRegion.height);else sc.clearRect(0,0,p.width,p.height);if(op.silkBlendVersion!==1&&op.silkBlendVersion!==2)drawStroke(sc,op,'final',undefined,false,!op.brushBlendVersion,this.pigmentOnly&&!op.brushBlendVersion,materialHeight);source=scratch;}
     const picksOil=(op.impastoVersion??0)>=12&&op.pressure===true&&op.oilPressureLoad!==false&&!!op.oilPickup&&!op.brushBlendVersion;
-    const prior=picksOil&&(!this.pigmentOnly||(op.impastoVersion??0)>=15)?{...layer,operations:layer.operations.slice(0,i)}:undefined;
+    const prior=picksOil&&(!this.pigmentOnly||(op.impastoVersion??0)>=15)?materialLayer??{...layer,operations:layer.operations.slice(0,i)}:undefined;
     const unlit=prior&&!this.pigmentOnly?this.getOilPigment(prior,p):undefined;
-    const height=prior&&(op.impastoVersion??0)>=15?this.getImpastoHeight(prior,p):undefined;
+    const height=oilV24?materialHeight:prior&&(op.impastoVersion??0)>=15?this.getImpastoHeight(prior,p):undefined;
     compositePaintStroke(ctx,source,op,sourceX,sourceY,natureRegion,undefined,unlit,height,this.pigmentOnly);}else if(op.kind==='fill'){const image=this.bitmaps.get(op.png);if(image){ctx.save();ctx.globalCompositeOperation=op.under?'destination-over':'source-over';const origin=bitmapOrigin(p,op);ctx.drawImage(image,origin?.x??0,origin?.y??0);ctx.restore();}}else if(op.kind==='image'){const image=this.bitmaps.get(op.png);if(image)ctx.drawImage(image,op.x,op.y,op.width,op.height);}else if(op.kind==='clear'){ctx.save();ctx.globalCompositeOperation='destination-out';polygonPath(ctx,op.polygon);ctx.fill();ctx.restore();}else if(op.kind==='vector')drawVector(ctx,op);else applyTransform(canvas,op.polygon,op.matrix);if(capture){this.afterOperation(layer,canvas,i);this.remember(layer,canvas,i+1);}}
   }finally{resetPigmentMix(canvas);}
   if(!cached&&layer.operations.length>=(p.width*p.height*4>=4*1024*1024?24:8))this.remember(layer,canvas,layer.operations.length,true);

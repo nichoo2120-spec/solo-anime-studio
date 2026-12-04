@@ -10,16 +10,49 @@ const profiles = {
 const cache = new Map<string, Float32Array>();
 const flatBristles = 'M12 24 Q12 16 21 16 L104 16 Q113 16 113 25 Q123 27 117 36 Q111 42 118 48 Q124 54 117 62 Q109 68 117 75 Q124 80 116 88 Q110 93 116 101 Q119 111 109 112 L21 112 Q12 112 12 103 Z';
 
-export function oilSilhouette(tip: OilTip, flat=false, size=128) {
- const key = [tip, flat, size].join(':');
+// An uneven shoulder and split bristle ends define the actual tip and its cursor.
+const flatOilBristles = 'M16 101 C10 91 10 78 13 68 C18 55 26 51 29 39 Q34 30 31 22 C30 16 37 17 42 23 Q47 31 51 26 C55 21 55 9 61 9 C68 9 68 27 75 30 C81 33 83 13 90 15 C96 17 92 29 98 34 C105 41 107 48 106 57 C109 68 119 77 116 88 C114 97 104 99 95 99 C86 100 78 104 70 109 C60 116 48 116 39 111 C29 106 22 110 16 101 Z M110 44 Q118 33 120 39 Q121 46 114 56 Q110 58 110 44 Z';
+
+// The leading edge is the negative local Y side, along the drag.
+const loadedFlatBristles = 'M10 32 Q10 23 19 23 L23 23 Q27 23 30 15 Q34 7 39 19 Q43 27 48 17 Q54 5 60 18 Q64 25 69 15 Q75 7 82 19 Q87 25 92 19 Q99 10 104 22 L110 23 Q118 23 118 33 L118 100 Q118 111 108 111 L20 111 Q10 111 10 101 Z';
+let loadedFlatShape:Path2D|undefined,loadedFlatOutline:Path2D|undefined;
+
+export function loadedOilContactPath(){
+ return loadedFlatShape??=new Path2D(loadedFlatBristles);
+}
+
+export function loadedOilCursorOutline(){
+ if(!loadedFlatOutline){
+  loadedFlatOutline=new Path2D();
+  loadedFlatOutline.addPath(loadedOilContactPath(),new DOMMatrix([1/128,0,0,1/128,-.5,-.5]));
+ }
+ return loadedFlatOutline;
+}
+
+let flatOilShape: Path2D | undefined;
+export function flatOilContactPath(){
+ return flatOilShape??=new Path2D(flatOilBristles);
+}
+
+let flatOilOutline: Path2D | undefined;
+export function flatOilCursorOutline() {
+ if (!flatOilOutline) {
+  flatOilOutline = new Path2D();
+  flatOilOutline.addPath(flatOilContactPath(), new DOMMatrix([1/128, 0, 0, 1/128, -.5, -.5]));
+ }
+ return flatOilOutline;
+}
+
+export function oilSilhouette(tip: OilTip, flat=false, size=128, flatOil=false, loaded=false) {
+ const key = [tip, flat, size, flatOil,loaded].join(':');
  const cached = cache.get(key);
  if (cached) return cached;
  const canvas = Object.assign(document.createElement('canvas'), {width: size, height: size});
  const ctx = canvas.getContext('2d', {willReadFrequently: true})!;
  const scale = size / 128;
- if(flat) ctx.setTransform(0,scale,-scale,0,size,0);
+ if(flat&&!flatOil) ctx.setTransform(0,scale,-scale,0,size,0);
  else ctx.scale(scale,scale);
- ctx.fill(new Path2D(flat ? flatBristles : profiles[tip === 'bristle' ? 'flat' : tip]));
+ ctx.fill(loaded?loadedOilContactPath():new Path2D(flatOil ? flatOilBristles : flat ? flatBristles : profiles[tip === 'bristle' ? 'flat' : tip]));
  const {data} = ctx.getImageData(0, 0, size, size);
  const distance = new Float32Array(size * size);
  for (let y = 1; y < size - 1; y++) for (let x = 1; x < size - 1; x++) {

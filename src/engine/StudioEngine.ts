@@ -1,4 +1,6 @@
 import {oilWidthPressure,type ImpastoControls} from '../core/impasto';
+import {oilContact} from './oilContact';
+import {warmOilLighting} from './oilLightV24';
 import {loadPenSettings,mapPenPressure} from '../core/penPressure';
 import {blendTiming} from './blendTiming';
 import {warmMixer} from './gpuMixer';
@@ -33,6 +35,7 @@ import {isWatercolorTip,isNewWatercolorTip} from '../core/paintTips';
 import {brushStrokeMetadata,watercolorSeedFor,type PaintTip} from '../core/paintTips';
 import type {ColoringControls} from '../core/coloring';
 import type {BrushCursorStyle} from '../core/brushCursor';
+import {oilDragHeading} from './oilMotion';
 import {brushCursorTip, paintBrushTipCursor, roundBrushCursor} from './brushTipCursor';
 import {activeLayer,appendOperation,uid,WORLD_STROKE_LIMIT,type Layer,type Point,type Stroke,type Tool,type Project,type Matrix,type PressureSettings,type WatercolorControls} from '../core/model';
 import {DocumentStore,type DocumentHistory} from '../core/history';
@@ -99,7 +102,7 @@ export class StudioEngine {
  selection:Point[]=[];strokeIds:string[]=[];strokePickMode:PickMode='touch';strokeShape:'rectangle'|'lasso'='lasso';strokeScope:'current'|'visible'='current';strokeMode:'select'|'lasso'|'move'|'scale'|'rotate'|'perspective-move'|'perspective'|'freeform'='select';freeformCornerMode:'scale'|'perspective'='scale';areaTransformMode:'freeform'|'move'|'scale'|'rotate'='freeform';private warpQuad?:XY[];vanishingPoint?:{x:number;y:number};pickVanishingPoint=false;private strokeClipboard?:Selectable[];private strokeExact=new Map<string,{source:Project['layers'][number]['operations'];key:string;operations:Project['layers'][number]['operations']}>();private strokePending?:{x:number;y:number;shift:boolean};transform:TransformSettings={dx:0,dy:0,scale:1,angle:0};
  renderer=new LayerRenderer();private scratch=makeCanvas(1920,1080);private stroke?:Stroke;private pickup?:Pickup;private lasso?:Point[];
  private pan?:{x:number;y:number;vx:number;vy:number};private drag?:{x:number;y:number;settings:TransformSettings;kind:'move'|'scale'|'rotate'|'perspective-move'|'perspective';center:{x:number;y:number};anchor?:{x:number;y:number};corner?:number;edge?:number;startQuad?:XY[]};private cursor?:Point&{az?:number;alt?:number};private cursorDirection=0;private navigation?:{x:number;y:number;view:View;alt:boolean;moved:boolean};private rectangleStart?:Point;
- private blendWorker=new LiveBlendWorker(()=>this.request());private blendSource?:HTMLCanvasElement;private finalBlendResult?:{stroke:Stroke;base:HTMLCanvasElement;preview:HTMLCanvasElement;done:Promise<HTMLCanvasElement|undefined>;canonicalBase?:()=>HTMLCanvasElement;setTarget?:(layer:Layer,p:Project)=>void};
+ private blendWorker=new LiveBlendWorker(()=>this.request());private blendSource?:HTMLCanvasElement;private finalBlendResult?:{stroke:Stroke;base:HTMLCanvasElement;preview:HTMLCanvasElement;done:Promise<HTMLCanvasElement|undefined>;display?:()=>HTMLCanvasElement;canonicalBase?:()=>HTMLCanvasElement;setTarget?:(layer:Layer,p:Project)=>void};
  private finalLayerResult?:{stroke:Stroke;base:HTMLCanvasElement;canvas:HTMLCanvasElement;bounds?:RasterRegion};
  private previewFootprint?:RasterRegion;
  private previewRestore?:{base:HTMLCanvasElement;operations:Project['layers'][number]['operations'];bounds:RasterRegion};
@@ -198,16 +201,20 @@ export class StudioEngine {
   const p=this.store.getSnapshot(),layer=p.layers.find(l=>l.id===this.strokeTarget?.layer),renderer=this.renderer;if(!layer)return false;
   const pending=renderer.pendingLayerInput(layer,p);if(renderer.hasPendingLayerResult()&&!pending)return false;
   const input=pending??{preview:renderer.get(layer,p),done:Promise.resolve(renderer.get(layer,p))};let exactBase=input.preview,target:{layer:Layer;project:Project}|undefined;
-  const preview=makeCanvas(p.width,p.height);preview.getContext('2d')!.drawImage(input.preview,0,0);
+  const oil=workerOilEligible(snapshot);
+  const preview=oil?input.preview:makeCanvas(p.width,p.height);
+  if(!oil)preview.getContext('2d')!.drawImage(input.preview,0,0);
+  let startedPreview:HTMLCanvasElement|undefined;
   const done=input.done.then(previous=>{
    const current=this.store.getSnapshot();if(!previous||!previous.width||!target||this.disposed||this.renderer!==renderer||current.id!==p.id||!current.layers.some(l=>l.operations.includes(snapshot))&&!current.animation?.frames.some(f=>Object.values(f.drawings).some(ops=>ops.includes(snapshot))))return undefined;
    exactBase=previous;return this.withViewContext(this.view,window.devicePixelRatio||1,(ctx,matrix)=>{
     this.inkDisplay.finishNativePreview(ctx,layer,p,renderer);const ready=this.inkDisplay.baseReady(layer,p,matrix,this.canvas.width,this.canvas.height,renderer),clean=!workerOilEligible(snapshot)&&layer.operations.some(op=>op.kind==='stroke'&&displayCleanInk(op)),ownership=ready&&clean?this.inkDisplay.mixBaseline(ctx,layer,p,renderer):undefined;
-    const surface=this.blendWorker.preview(snapshot,previous,undefined,clean,ownership,()=>this.oilMaterialFor(snapshot,layer,p)),finished=surface&&this.blendWorker.finish(snapshot);if(!finished)return undefined;
+    const surface=this.blendWorker.preview(snapshot,previous,undefined,clean,ownership,()=>this.oilMaterialFor(snapshot,layer,p),layer.operations.length===0,{layer,project:p}),finished=surface&&this.blendWorker.finish(snapshot);if(!finished)return undefined;
+    if(oil)startedPreview=finished.preview;
     if(ready&&clean){this.inkDisplay.paintNativePreview(ctx,layer,p,renderer,snapshot,finished.preview,undefined,this.blendWorker.deltaFor(snapshot),false);this.inkDisplay.setPendingNativeLayer(target!.layer,target!.project);}this.request();return finished.done;
    });
   }).catch(()=>undefined);
-  this.finalBlendResult={stroke:snapshot,base:input.preview,preview,done,canonicalBase:()=>exactBase,setTarget:(layer,project)=>{target={layer,project};}};return true;
+  this.finalBlendResult={stroke:snapshot,base:input.preview,preview,done,display:oil?()=>startedPreview??pending?.display?.()??preview:undefined,canonicalBase:()=>exactBase,setTarget:(layer,project)=>{target={layer,project};}};return true;
  }
  /** v0.5.240 Blend mode: brush strokes only; pen-down snapshot for "All layers"
   * and the carried colour when "Clean brush after each stroke" is off. */
@@ -327,6 +334,7 @@ export class StudioEngine {
  private oilMaterialFor(stroke:Stroke,layer:Layer,p:Project):[HTMLCanvasElement?,HTMLCanvasElement?]{
   if((stroke.impastoVersion??0)>=12&&stroke.pressure&&stroke.oilPressureLoad!==false&&stroke.oilPickup&&!stroke.brushBlendVersion)
    return [this.renderer.getOilPigment(layer,p),(stroke.impastoVersion??0)>=15?this.renderer.getImpastoHeight(layer,p):undefined];
+  if((stroke.impastoVersion??0)>=24&&!stroke.brushBlendVersion)return [undefined,this.renderer.getImpastoHeight(layer,p)];
   return [];
  }
  private paintPreviewRegion(ctx:CanvasRenderingContext2D,base:HTMLCanvasElement,stroke:Stroke,region:RasterRegion,pigment?:HTMLCanvasElement,relief?:HTMLCanvasElement){
@@ -337,7 +345,7 @@ export class StudioEngine {
  }
  private rasterCacheTimer?:ReturnType<typeof setTimeout>;
  private scheduleRasterCache(){if(this.rasterCacheTimer)clearTimeout(this.rasterCacheTimer);this.rasterCacheTimer=setTimeout(async()=>{this.rasterCacheTimer=undefined;if(this.disposed||this.drawing)return;const p=this.store.getSnapshot(),renderer=this.renderer;await renderer.whenSettled();if(!this.disposed&&!this.drawing&&this.store.getSnapshot()===p)void cacheProjectRasters(p,renderer);},3000);}
- private commitStroke(stroke:Stroke|undefined,target:typeof this.strokeTarget){const ready=this.finalLayerResult,async=this.finalBlendResult;this.finalLayerResult=undefined;this.finalBlendResult=undefined;if(!stroke||!target)return false;const doc=this.store.getSnapshot(),layer=doc.layers.find(l=>l.id===target.layer);if(doc.id!==target.project||!layer||layer.locked||!layer.visible){this.notify('Stroke canceled because its target layer changed.');return false;}let next=appendOperation({...doc,activeLayerId:target.layer},stroke);if(this.strokeMirror){const other=strokeSnapshot(reflectedStroke(stroke,this.strokeMirror.matrix,this.strokeMirror.id)),c=makeCanvas(doc.width,doc.height),cc=c.getContext('2d')!;cc.transform(...this.strokeMirror.matrix);cc.drawImage(this.scratch,0,0);this.renderer.rememberStrokeRaster(other,c);c.width=c.height=0;next=appendOperation(next,other);}this.strokeMirror=undefined;this.store.commit({...next,activeLayerId:doc.activeLayerId});if(async?.stroke===stroke){const p=this.store.getSnapshot(),layer=p.layers.find(l=>l.id===target.layer);if(layer){async.setTarget?.(layer,p);this.inkDisplay.setPendingNativeLayer(layer,p);this.renderer.deferLayerResult(layer,p,stroke,async.base,async.preview,async.done,()=>this.request(),result=>{const current=this.store.getSnapshot();if(current.id===p.id&&current.animation?.activeFrameId!==p.animation?.activeFrameId){if(result){const overrides=new Map([[layer.id,result]]);this.onion.capture(p,this.renderer,overrides);this.flipbook.capture(p,this.renderer,overrides);}else if(p.animation){this.onion.refresh(p.animation.activeFrameId);this.flipbook.refresh(p.animation.activeFrameId);}}},async.canonicalBase);}}if(ready?.stroke===stroke){const p=this.store.getSnapshot(),layer=p.layers.find(l=>l.id===target.layer),old=layer&&this.renderer.adoptLayerResult(layer,p,stroke,ready.base,ready.canvas);if(old){this.previewSurface=old;this.previewRestore=ready.bounds&&layer?{base:ready.canvas,operations:layer.operations,bounds:ready.bounds}:undefined;this.previewStrokeId='';this.previewBase=undefined;this.previewBaseOperations=undefined;}else this.renderer.rememberStrokeRaster(stroke,this.scratch);}return true;}
+ private commitStroke(stroke:Stroke|undefined,target:typeof this.strokeTarget){const ready=this.finalLayerResult,async=this.finalBlendResult;this.finalLayerResult=undefined;this.finalBlendResult=undefined;if(!stroke||!target)return false;const doc=this.store.getSnapshot(),layer=doc.layers.find(l=>l.id===target.layer);if(doc.id!==target.project||!layer||layer.locked||!layer.visible){this.notify('Stroke canceled because its target layer changed.');return false;}let next=appendOperation({...doc,activeLayerId:target.layer},stroke);if(this.strokeMirror){const other=strokeSnapshot(reflectedStroke(stroke,this.strokeMirror.matrix,this.strokeMirror.id)),c=makeCanvas(doc.width,doc.height),cc=c.getContext('2d')!;cc.transform(...this.strokeMirror.matrix);cc.drawImage(this.scratch,0,0);this.renderer.rememberStrokeRaster(other,c);c.width=c.height=0;next=appendOperation(next,other);}this.strokeMirror=undefined;this.store.commit({...next,activeLayerId:doc.activeLayerId});if(async?.stroke===stroke){const p=this.store.getSnapshot(),layer=p.layers.find(l=>l.id===target.layer);if(layer){async.setTarget?.(layer,p);this.inkDisplay.setPendingNativeLayer(layer,p);this.renderer.deferLayerResult(layer,p,stroke,async.base,async.preview,async.done,()=>this.request(),result=>{const current=this.store.getSnapshot();if(current.id===p.id&&current.animation?.activeFrameId!==p.animation?.activeFrameId){if(result){const overrides=new Map([[layer.id,result]]);this.onion.capture(p,this.renderer,overrides);this.flipbook.capture(p,this.renderer,overrides);}else if(p.animation){this.onion.refresh(p.animation.activeFrameId);this.flipbook.refresh(p.animation.activeFrameId);}}},async.canonicalBase,async.display);}}if(ready?.stroke===stroke){const p=this.store.getSnapshot(),layer=p.layers.find(l=>l.id===target.layer),old=layer&&this.renderer.adoptLayerResult(layer,p,stroke,ready.base,ready.canvas);if(old){this.previewSurface=old;this.previewRestore=ready.bounds&&layer?{base:ready.canvas,operations:layer.operations,bounds:ready.bounds}:undefined;this.previewStrokeId='';this.previewBase=undefined;this.previewBaseOperations=undefined;}else this.renderer.rememberStrokeRaster(stroke,this.scratch);}return true;}
  finishGesture(reason='interrupted'){const stroke=this.finalizeStroke(this.stroke),target=this.strokeTarget;this.recorder.event('gesture-end',{reason,id:this.capture?.gestureId,pointerId:this.pointerId,sourcePoints:stroke?.points.length??this.lasso?.length??0,captured:this.capture?.count});this.diagnostics.finish(reason,stroke,this.lasso,this.audit());if(this.strokePending){this.lasso=undefined;this.strokePending=undefined;}else this.finishSelection();const mirror=this.strokeMirror;this.cancelGesture();this.strokeMirror=mirror;const committed=this.commitStroke(stroke,target);if((stroke?.impastoVersion??0)>=5)this.forgetOilPreview();if(stroke)this.diagnostics.committed(stroke.id,committed);}
  setBrushCursorStyle(style: BrushCursorStyle) {
   this.cursorStyle = style;
@@ -392,8 +400,9 @@ export class StudioEngine {
    while(i>0&&Math.hypot(points[i].x-p.x,points[i].y-p.y)<Math.max(1,b.size*.13))i--;
    previous=points[i];
   }
-  const direction=previous&&p&&Math.hypot(p.x-previous.x,p.y-previous.y)>0
+  const direction=(b.impastoVersion??0)>=22&&p&&this.stroke?oilDragHeading(this.stroke.points,p,this.stroke.points.length-2,b.size,this.cursorDirection):previous&&p&&Math.hypot(p.x-previous.x,p.y-previous.y)>0
    ?Math.atan2(p.y-previous.y,p.x-previous.x):this.cursorDirection;
+  if((b.impastoVersion??0)>=22&&p)this.cursorDirection=direction;
   const tilt=(p??this.cursor) as Point&{az?:number;alt?:number};
   let travel=0;
   if(this.stroke&&(this.stroke.impastoVersion??0)>=9&&this.stroke.pressure){
@@ -435,7 +444,23 @@ export class StudioEngine {
  }
  zoomTo(zoom:number){zoom=Math.max(this.minimumZoom,Math.min(8,zoom));const pivot={x:this.width/2,y:this.height/2},p=toProject(pivot,this.view),v={...this.view,zoom};const s=toScreen(p,v);this.setView({...v,x:v.x+pivot.x-s.x,y:v.y+pivot.y-s.y},false,true);}
  rotate(deg:number){const pivot={x:this.width/2,y:this.height/2},p=toProject(pivot,this.view),v={...this.view,rotation:deg*Math.PI/180};const s=toScreen(p,v);this.setView({...v,x:v.x+pivot.x-s.x,y:v.y+pivot.y-s.y});}
- setInput(t:Tool,brush:BrushSettings,preset?:{id:string;name:string}){const next=preset?{...preset}:{id:brush.brushKind??'custom',name:brush.brushKind??'Custom brush'},changed=t!==this.tool,presetChanged=next.id!==this.preset.id||brush.brushKind!==this.brush.brushKind;if((changed||presetChanged&&!this.drawing)&&this.pointerId!==undefined)this.finishGesture(changed?'tool-change':'preset-change');if(this.recorder.recording)this.recorder.event(changed?'tool-change':presetChanged?'preset-change':'brush-settings',{tool:t,preset:next,settings:structuredClone(brush)});if(changed&&t!=='transform'&&(t==='stroke-select'||this.tool==='stroke-select'))this.clearSelection();this.preset=next;this.tool=t;this.canvas.style.cursor='';this.brush=structuredClone(brush);if(t==='brush'&&brush.bbEnabled)warmMixer();this.cursorTip=t==='brush'||t==='eraser'?brushCursorTip(this.brush,t==='eraser'):roundBrushCursor;if(t==='brush'&&brush.nature)naturePalette(brush.nature,brush.color);if(t==='brush'&&(this.brush.nativeMixEnabled||workerBlendEligible({...this.brush,...brushStrokeMetadata(this.brush),tool:'brush'})))this.blendWorker.warm();this.paintCursor();this.request();}
+ setInput(t:Tool,brush:BrushSettings,preset?:{id:string;name:string}){const next=preset?{...preset}:{id:brush.brushKind??'custom',name:brush.brushKind??'Custom brush'},changed=t!==this.tool,presetChanged=next.id!==this.preset.id||brush.brushKind!==this.brush.brushKind;if((changed||presetChanged&&!this.drawing)&&this.pointerId!==undefined)this.finishGesture(changed?'tool-change':'preset-change');if(this.recorder.recording)this.recorder.event(changed?'tool-change':presetChanged?'preset-change':'brush-settings',{tool:t,preset:next,settings:structuredClone(brush)});if(changed&&t!=='transform'&&(t==='stroke-select'||this.tool==='stroke-select'))this.clearSelection();this.preset=next;this.tool=t;this.canvas.style.cursor='';this.brush=structuredClone(brush);if(t==='brush'&&brush.bbEnabled)warmMixer();if(t==='brush'&&(brush.impastoVersion??0)>=20&&presetChanged){
+  const selected=this.brush;
+  window.requestIdleCallback(()=>{
+   if(this.disposed||(this.brush.impastoVersion??0)<20||this.brush.oilSoftness!==selected.oilSoftness||
+      this.brush.oilBristles!==selected.oilBristles||this.drawing)return;
+   if((selected.impastoVersion??0)>=24){
+    oilContact(selected,1);
+    oilContact(selected,1,true);
+    warmOilLighting(selected.impastoVersion);
+    this.blendWorker.warmOil(selected);
+    const project=this.store.getSnapshot();
+    const layer=project.layers.find(l=>l.id===project.activeLayerId);
+    if(layer&&!this.renderer.hasPendingLayerResult()&&!layer.operations.length)this.renderer.get(layer,project);
+   }else if((selected.impastoVersion??0)>=21)oilContact(selected,1);
+   else for(const pressure of [0,.375,.625,.75,1])oilContact(selected,pressure);
+  });
+ }this.cursorTip=t==='brush'||t==='eraser'?brushCursorTip(this.brush,t==='eraser'):roundBrushCursor;if(t==='brush'&&brush.nature)naturePalette(brush.nature,brush.color);if(t==='brush'&&(this.brush.nativeMixEnabled||workerBlendEligible({...this.brush,...brushStrokeMetadata(this.brush),tool:'brush'})))this.blendWorker.warm();this.paintCursor();this.request();}
  setTool(t:Tool){this.setInput(t,this.brush);}
  clearSelection(){const changed=!!(this.selection.length||this.strokeIds.length||this.warpQuad||this.transform.dx||this.transform.dy||this.transform.angle||this.transform.scale!==1||(this.transform.scaleX??1)!==1||(this.transform.scaleY??1)!==1);if(this.canvas)this.canvas.style.cursor='';this.selection=[];this.strokeIds=[];this.strokeExact.clear();this.warpQuad=undefined;this.transform={dx:0,dy:0,scale:1,angle:0};if(changed){this.onSelection(false);this.onStrokeSelection(0);}if(this.vectors.selectedId!==null)this.vectors.select(null);this.smoothing.cancel();this.request();}
  setTransform(settings:Partial<TransformSettings>){this.transform={...this.transform,...settings};this.onTransform(this.transform);this.request();}
@@ -650,7 +675,7 @@ export class StudioEngine {
   const workerPaint=this.tool==='brush'&&(nativeMix||workerBlendEligible({...this.brush,...metadata,tool:'brush'}));this.cancelDrawingWarmup();if(workerPaint)this.blendWorker.retryForNewGesture();if(!(workerPaint&&this.blendWorker.available()&&this.renderer.hasPendingLayerResult()))this.renderer.prepareForInput(doc);this.clearSelection();if(!this.worldOnlyStroke)this.resizeStrokeScratch(doc);
   this.strokeMirror=this.mirrorDrawing.enabled?{matrix:mirrorMatrix(this.mirrorDrawing,doc),id:uid()}:undefined;this.strokeTarget={project:doc.id,layer:layer.id};this.pressureRequested=this.brush.pressure;this.initialPressurePending=this.brush.pressure&&e.pointerType==='pen'&&!(Number.isFinite(e.pressure)&&e.pressure>0);this.sampleTime=e.timeStamp;if(this.initialPressurePending)this.diagnostics.note('Initial pressure is unknown; defer the provisional dot until contact or release.');if(this.brush.velocityTaper&&e.pointerType!=='pen')p.v=1;
   if((metadata.impastoVersion??0)>=5){
-   this.cursor=p;this.cursorDirection=0;this.strokeDirty=false;this.liveTip=undefined;this.liveGeometry=undefined;
+   this.cursor=p;if((metadata.impastoVersion??0)<22)this.cursorDirection=0;this.strokeDirty=false;this.liveTip=undefined;this.liveGeometry=undefined;
    this.forgetOilPreview();
   }
   this.pickup=undefined;this.stroke={id:this.capture.gestureId,kind:'stroke',worldStroke:workspaceStroke?true:undefined,tool:this.tool,points:[p],size:this.brush.size,opacity:this.brush.opacity,color:this.brush.color,pressure:this.brush.pressure&&e.pointerType==='pen',response:this.brush.response,...metadata,...(fastBlend?{blendRasterVersion:2 as const}:{}),captureZoom:this.view.zoom,stabilization:this.brush.stabilization,smoothness:this.brush.smoothness??0,pressureWidth:this.brush.pressureWidth??true,pressureOpacity:metadata.inkEdgeVersion?false:this.brush.pressureOpacity??false,pressureCurve:this.brush.pressureCurve?.map(p=>({...p})),taperStart:this.brush.taperStart??0,taperEnd:this.brush.taperEnd??0,brushKind:this.brush.brushKind,textureStrength:this.brush.textureStrength,nativeMixVersion:nativeMix?3:undefined,nativeMixPickupVersion:nativeMix?3:undefined,nativeMixAmount:nativeMix?(this.brush.mixAmount??.58):undefined,nativeMixPaintLoad:nativeMix?Math.max(0,Math.min(1,this.brush.mixPaintLoad??0)):undefined,nativeMixRadius:nativeMix?Math.max(.02,Math.min(1,(this.brush.mixPickupLen??1)/2)):undefined,minSize:this.brush.minSize,maxSize:this.brush.maxSize,minOpacity:this.brush.minOpacity,maxOpacity:this.brush.maxOpacity,velocityTaper:this.brush.velocityTaper&&e.pointerType!=='pen'};this.prepareBrushBlend(this.stroke,layer,doc);if(this.stroke.stampVersion===1){if(this.tool!=='brush'){for(const k of Object.keys(this.stroke))if(k==='stampVersion'||/^(stamp|ts|db)[A-Z]/.test(k))delete (this.stroke as Record<string,unknown>)[k];}else{this.stroke.nativeMixVersion=undefined;this.stroke.nativeMixPickupVersion=undefined;this.stroke.nativeMixAmount=undefined;this.stroke.nativeMixPaintLoad=undefined;this.stroke.nativeMixRadius=undefined;}}if((this.stroke.dryBristleVersion===1||this.stroke.dryBristleVersion===2||this.stroke.dryBristleVersion===3)){this.stroke.dryBristleSeed=watercolorSeedFor(this.stroke.id);p.v=.65;}if(this.stroke.coloringEngine===1){this.stroke.colorSeed=watercolorSeedFor(this.stroke.id);p.v=.65;}if(this.stroke.watercolorMaterialVersion===2||this.stroke.watercolorEngine===1){this.stroke.watercolorSeed=watercolorSeedFor(this.stroke.id);p.v=.65;}if(this.tool==='brush'&&!silk&&!this.stroke.inkEdgeVersion&&!this.stroke.nativeMixVersion&&!this.stroke.brushBlendVersion&&!this.stroke.stampVersion&&this.stroke.brushTip!=='color-blender'&&(this.stroke.watercolorMode==='wet'||!this.stroke.watercolorMode&&this.brush.mixColors)&&layer.operations.length>0){this.stroke.mixStops=[];this.pickup=new Pickup(this.renderer.get(layer,doc),this.brush.mixAmount??.55);this.pickup.update(this.stroke);}this.geometryDirty=true;this.liveGeometry=undefined;this.liveTip=p;if(this.diagnostics.enabled&&this.diagnostics.perEventGeometry)this.refreshLiveGeometry();this.strokeDirty=true;
@@ -662,7 +687,14 @@ export class StudioEngine {
  private move=(e:PointerEvent)=>{
   if(this.stroke?.brushBlendVersion)blendTiming.input();
   if(this.pointerId!==undefined&&(e.pointerId!==this.pointerId||e.timeStamp<(this.capture?.started??0)))return;const cursor=this.point(e);
-  if(this.cursor&&(cursor.x!==this.cursor.x||cursor.y!==this.cursor.y))this.cursorDirection=Math.atan2(cursor.y-this.cursor.y,cursor.x-this.cursor.x);
+  if(this.cursor&&(cursor.x!==this.cursor.x||cursor.y!==this.cursor.y)){
+   const dx=cursor.x-this.cursor.x,dy=cursor.y-this.cursor.y,aim=Math.atan2(dy,dx);
+   if((this.brush.impastoVersion??0)>=22){
+    const turn=aim-this.cursorDirection;
+    const weight=Math.min(1,Math.hypot(dx,dy)/Math.max(3,this.brush.size*.12));
+    this.cursorDirection+=Math.atan2(Math.sin(turn),Math.cos(turn))*weight;
+   }else this.cursorDirection=aim;
+  }
   this.cursor=cursor;if(this.stroke?.impastoVersion&&(this.stroke.impastoVersion??0)<5)this.paintCursor();const local=this.local(e);
   if(this.pointerId===undefined&&this.tool==='transform'&&this.selection.length&&this.cursor){
    const c=controls(this.selection,this.transform,this.view.zoom),index=c.corners.findIndex(q=>Math.hypot(q.x-this.cursor!.x,q.y-this.cursor!.y)<11/this.view.zoom);
@@ -837,12 +869,12 @@ export class StudioEngine {
     ctx.globalAlpha=1;paintVectorLayer(ctx,displayed);
    }else{ctx.drawImage(this.renderer.getDisplay(displayed,p),0,0);}continue;}
    if((cachedDrawing||warmDrawing)&&this.drawingFrames.paintInk(ctx,l))continue;
-   if(this.renderer.hasPendingLayerResult()&&(this.renderer.pendingLayerInput(displayed,p)||denseStroke&&workerBlendEligible(denseStroke)&&l.id===this.strokeTarget?.layer&&!this.strokeMirror)){if(this.inkDisplay.paintPendingNative(ctx,displayed,p,this.renderer))continue;ctx.globalAlpha=l.opacity;ctx.drawImage(this.renderer.getDisplay(displayed,p),0,0);continue;}
+   if(this.renderer.hasPendingLayerResult()&&(this.renderer.pendingLayerInput(displayed,p)||denseStroke&&workerBlendEligible(denseStroke)&&l.id===this.strokeTarget?.layer&&!this.strokeMirror)){if(!this.renderer.pendingLayerInput(displayed,p)?.oil&&!(denseStroke&&workerOilEligible(denseStroke))&&this.inkDisplay.paintPendingNative(ctx,displayed,p,this.renderer))continue;ctx.globalAlpha=l.opacity;ctx.drawImage(this.renderer.getDisplay(displayed,p),0,0);continue;}
    if(denseStroke&&workerBlendEligible(denseStroke)&&l.id===this.strokeTarget?.layer&&!this.strokeMirror)this.inkDisplay.finishNativePreview(ctx,displayed,p,this.renderer);
    if(!(denseStroke&&l.id===this.strokeTarget?.layer&&this.initialPressurePending&&denseStroke.points.length===1)&&!this.mirrorDrawing.enabled&&(selectionStable||!displayed.operations.some(o=>selectedStrokeIds.has(o.id)))&&!(l.id===p.activeLayerId&&this.selection.length&&!selectionStable)&&this.inkDisplay.paint(ctx,displayed,p,denseStroke&&l.id===this.strokeTarget?.layer?denseStroke:undefined,denseStroke&&l.id===this.strokeTarget?.layer?this.liveGeometry:undefined,this.renderer,dirtyFrame)){if(cachedDrawing||warmDrawing)this.drawingFrames.rememberInk(l.id,this.inkDisplay.cachedSurface(l.id));continue;}
    let c=this.renderer.getDisplay(displayed,p);
    if(!selectionStable&&displayed.operations.some(o=>selectedStrokeIds.has(o.id))){ctx.globalAlpha=l.opacity;ctx.drawImage(this.exactStrokePreview(displayed,p),0,0);continue;}
-   const workerPreview=denseStroke&&!(workerOilEligible(denseStroke)&&this.initialPressurePending)&&l.id===this.strokeTarget?.layer&&!this.strokeMirror&&workerBlendEligible(denseStroke)?this.blendWorker.preview(denseStroke,c,denseStroke.nativeMixVersion!==undefined?denseStroke.points.length:this.liveGeometry,displayed.operations.some(op=>op.kind==='stroke'&&displayCleanInk(op)),!workerOilEligible(denseStroke)&&displayed.operations.some(op=>op.kind==='stroke'&&displayCleanInk(op))?this.inkDisplay.mixBaseline(ctx,displayed,p,this.renderer):undefined,()=>this.oilMaterialFor(denseStroke,displayed,p)):undefined;
+   const workerPreview=denseStroke&&!(workerOilEligible(denseStroke)&&this.initialPressurePending)&&l.id===this.strokeTarget?.layer&&!this.strokeMirror&&workerBlendEligible(denseStroke)?this.blendWorker.preview(denseStroke,c,denseStroke.nativeMixVersion!==undefined?denseStroke.points.length:this.liveGeometry,displayed.operations.some(op=>op.kind==='stroke'&&displayCleanInk(op)),!workerOilEligible(denseStroke)&&displayed.operations.some(op=>op.kind==='stroke'&&displayCleanInk(op))?this.inkDisplay.mixBaseline(ctx,displayed,p,this.renderer):undefined,()=>this.oilMaterialFor(denseStroke,displayed,p),displayed.operations.length===0,{layer:displayed,project:p}):undefined;
    if(workerPreview){this.blendSource=c;c=workerPreview;}else if(denseStroke?l.id===this.strokeTarget?.layer:l.id===p.activeLayerId&&this.selection.length&&!selectionStable){const preview=this.previewSurface;if(preview.width!==p.width){preview.width=p.width;this.previewStrokeId='';this.previewRestore=undefined;}if(preview.height!==p.height){preview.height=p.height;this.previewStrokeId='';this.previewRestore=undefined;}const pc=preview.getContext('2d')!,samePreview=denseStroke&&this.previewStrokeId===denseStroke.id&&this.previewBase===c&&this.previewBaseOperations===displayed.operations;
     const bounds=denseStroke&&this.liveGeometry?this.pigmentPreviewBounds(denseStroke,p,this.liveGeometry):undefined,restore=this.previewRestore;
     const dirty=samePreview&&livePainted&&!this.strokeMirror&&(denseStroke?.brushBlendVersion??0)<10?this.liveRaster.lastRegion:
@@ -870,7 +902,7 @@ export class StudioEngine {
   // Build it when the animator actually pans or zooms instead.
   if(!world&&plainView&&!p.animation&&!this.drawing&&!this.viewMoving&&!this.viewRefining&&!this.busy)this.navigationScene.warm(p,this.renderer);
   ctx.globalAlpha=1;ctx.globalCompositeOperation='source-over';this.vectors.renderNewLayer(ctx);if(this.tool==='vector')this.vectors.renderHandles(ctx,this.view.zoom);
-  frameState.exact=overlayFree&&!navigationActive&&!this.viewMoving&&!this.viewRefining&&!this.initialPressurePending;this.lastExactFrame=denseStroke?strokeBand(this.lastExactFrame,frameState,dirtyFrame,denseStroke.points.length):frameState.exact?{...frameState,band:!!commitBand}:undefined;
+  frameState.exact=overlayFree&&!this.renderer.hasPendingLayerResult()&&!navigationActive&&!this.viewMoving&&!this.viewRefining&&!this.initialPressurePending;this.lastExactFrame=denseStroke?strokeBand(this.lastExactFrame,frameState,dirtyFrame,denseStroke.points.length):frameState.exact?{...frameState,band:!!commitBand}:undefined;
   if(!snapshotPreview&&this.mirrorDrawing.enabled&&this.mirrorDrawing.showLine){
    ctx.save();ctx.globalAlpha=1;ctx.globalCompositeOperation='source-over';ctx.strokeStyle='#3fe0f0';ctx.lineWidth=1/this.view.zoom;ctx.setLineDash([6/this.view.zoom,5/this.view.zoom]);
    const pivot=mirrorPivot(this.mirrorDrawing,p),split=this.mirrorDrawing.axis==='vertical'?pivot.x:pivot.y;

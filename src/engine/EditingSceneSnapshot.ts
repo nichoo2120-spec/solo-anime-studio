@@ -23,7 +23,7 @@ export class EditingSceneSnapshot{
  group(p:Project,renderer:LayerRenderer,width:number,height:number,dpr:number,view:View,stopLayerId?:string):EditingSnapshotKey|undefined{
   if(width*height*4>this.maxBytes||Math.abs(view.rotation)>1e-9||typeof document==='undefined')return;
   const layers:Layer[]=[];
-  for(let i=p.layers.length-1;i>=0;i--){const layer=p.layers[i];if(layer.id===stopLayerId)break;if(!layer.visible||!layer.operations.length)continue;if(layer.kind==='vector'||layer.operations.some(op=>op.kind==='vector'||op.kind==='stroke'&&displayCleanInk(op)))break;layers.push(layer);}
+  for(let i=p.layers.length-1;i>=0;i--){const layer=p.layers[i];if(layer.id===stopLayerId)break;if(!layer.visible||!layer.operations.length)continue;if(renderer.pendingLayerInput(layer,p)?.oil)break;if(layer.kind==='vector'||layer.operations.some(op=>op.kind==='vector'||op.kind==='stroke'&&displayCleanInk(op)))break;layers.push(layer);}
   if(!layers.length)return;
   return {projectId:p.id,pw:p.width,ph:p.height,layers,renderer,revision:renderer.displayRevision,width,height,dpr,x:view.x,y:view.y,zoom:view.zoom,rotation:view.rotation};
  }

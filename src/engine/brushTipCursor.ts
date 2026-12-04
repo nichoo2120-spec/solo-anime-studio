@@ -1,5 +1,6 @@
 import {oilNib} from './impasto';
-import {oilBristleSpread} from '../core/impasto';
+import {flatOilCursorOutline,loadedOilCursorOutline} from './oilSilhouette';
+import {oilBristleSpread,oilFlatLength,oilFlatSpread} from '../core/impasto';
 import type {BitmapMask} from '../core/bitmapBrush';
 import type {BrushShapeControls} from '../core/brushShape';
 import type {BrushCursorStyle} from '../core/brushCursor';
@@ -94,7 +95,7 @@ export function brushCursorTip(brush: BrushSettings, eraser: boolean): BrushTip 
       x: (stamp.tsScaleX ?? 1) * (stamp.tsFlipX ? -1 : 1) * lean,
       y: (stamp.tsScaleY ?? 1) * (stamp.tsRoundness ?? 1) * (stamp.tsFlipY ? -1 : 1),
       angle: (stamp.tsAngle ?? 0) * degrees + (tilt ? sample.az! * degrees : 0)
-        + (stamp.tsFollow && ((stamp.impastoVersion??0)<5||sample.drawing) ? sample.direction + Math.PI / 2 : n?.follow ? sample.direction : 0),
+        + (stamp.tsFollow && ((stamp.impastoVersion??0)<5||(stamp.impastoVersion??0)>=22||sample.drawing) ? sample.direction + Math.PI / 2 : n?.follow ? sample.direction : 0),
     };
   };
   if (n) {
@@ -121,6 +122,18 @@ export function brushCursorTip(brush: BrushSettings, eraser: boolean): BrushTip 
     const mask = tip === 'soft-round' ? undefined : sampledMask(['paint',tip,hardness,texture,variant].join(':'), (u,v) => paintingCoverage(tip,u,v,hardness,texture,variant,isWatercolorTip(tip)));
     return sample => shaped ? {...shape(sample), mask} : {...round, angle, mask};
   };
+  if (!eraser && (stamp.impastoVersion ?? 0) >= 20) {
+    return sample => {
+      const tip = shape(sample);
+      if (sample.pen) {
+        if ((stamp.impastoVersion??0)>=22) {
+          tip.x *= oilFlatSpread(sample.pressure);
+          tip.y *= oilFlatLength(sample.pressure);
+        } else tip.x *= oilBristleSpread(brush.size, sample.travel ?? 0, sample.pressure);
+      }
+      return {...tip, path: (stamp.impastoVersion??0)>=24?loadedOilCursorOutline:flatOilCursorOutline, thinOutline: true};
+    };
+  }
   if (!eraser && (stamp.impastoVersion??0)>=5) {
     return sample=>{
       const pressure=Math.round(sample.pressure*8)/8;

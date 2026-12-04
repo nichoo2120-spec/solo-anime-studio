@@ -25,6 +25,18 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  historical-oil:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - run: npx playwright install --with-deps chromium
+      - run: npx playwright test tests/browser/impasto-legacy-pixels.spec.ts
+
   build:
     runs-on: windows-latest
     timeout-minutes: 25
@@ -39,7 +51,7 @@ jobs:
       - run: npm test -- --maxWorkers=2
       - run: node --test tests/desktop-update.test.cjs tests/desktop-release.test.cjs
       - run: npx playwright install chromium
-      - run: npx playwright test tests/browser/oil-contact-v268.spec.ts tests/browser/impasto-contact-v267.spec.ts tests/browser/impasto-v264.spec.ts tests/browser/flat-oil-carry-v278.spec.ts tests/browser/oil-finish-v279.spec.ts tests/browser/oil-worker-v280.spec.ts
+      - run: npx playwright test tests/browser/oil-contact-v268.spec.ts tests/browser/impasto-contact-v267.spec.ts tests/browser/impasto-v264.spec.ts tests/browser/flat-oil-carry-v278.spec.ts tests/browser/oil-finish-v279.spec.ts tests/browser/oil-worker-v280.spec.ts tests/browser/flat-bristle-oil-v283.spec.ts tests/browser/impasto-v24.spec.ts tests/browser/oil-stroke-queue.spec.ts
       - run: npx playwright test tests/browser/distort-preview-v214.spec.ts tests/browser/transform-v116.spec.ts tests/browser/transform-modes-v116.spec.ts
       - run: npx playwright test tests/browser/reselection-loop-v215.spec.ts tests/browser/brush-blend-v4.spec.ts
       - run: npx playwright test tests/browser/large-blend-performance.spec.ts tests/browser/crisp-ink-v248.spec.ts
@@ -147,7 +159,7 @@ jobs:
 
   publish:
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
-    needs: build
+    needs: [build, historical-oil]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:

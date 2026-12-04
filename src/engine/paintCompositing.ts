@@ -2,7 +2,7 @@ import {isBrushBlendVersion} from '../core/brushBlend';
 import {applyNativeBrushMix} from './nativeBrushMix';
 import {applySilkBlend} from './silkBlend';
 import {renderBrushBlend} from './brushBlend';
-import {drawOilPickup,stampExtent,transportOilHeight} from './stampBrush';
+import {drawOilPickup,stampBounds,stampExtent,stampPlan,transportOilHeight} from './stampBrush';
 import {oilUsesPressureLoad} from '../core/impasto';
 import {applyWetSmudge} from './wetSmudge';
 import {applyGentleBlend} from './gentleBlend';
@@ -24,6 +24,8 @@ export function strokeRasterExtent(s:Stroke,g=finalGeometry(s)){
  return {left:Math.floor(left-pad),top:Math.floor(top-pad),right:Math.ceil(right+pad),bottom:Math.ceil(bottom+pad)};
 }
 export function strokeRasterBounds(s:Stroke,width:number,height:number,g=finalGeometry(s)):RasterRegion{
+ if((s.impastoVersion??0)>=20&&!s.transform&&!s.perspective&&!s.dbTip&&!s.stampTexture)
+  return stampBounds(s,width,height,g,stampPlan(s,g));
  const {left,top,right,bottom}=strokeRasterExtent(s,g);
  const x=Math.max(0,Math.min(width,left)),y=Math.max(0,Math.min(height,top));
  return {x,y,width:Math.max(0,Math.min(width,right)-x),height:Math.max(0,Math.min(height,bottom)-y)};
@@ -31,7 +33,7 @@ export function strokeRasterBounds(s:Stroke,width:number,height:number,g=finalGe
 /** The layer boundary owns opacity. New watercolor modes never alter coverage
  * inside a stroke. Historical strokes and ordinary brushes use Canvas unchanged. */
 let oilPickupSurface:HTMLCanvasElement|undefined;
-export function compositePaintStroke(ctx:CanvasRenderingContext2D,source:HTMLCanvasElement,s:Stroke,sourceX=0,sourceY=0,region?:RasterRegion,blendBase?:HTMLCanvasElement,unlitOil?:HTMLCanvasElement,oilHeight?:HTMLCanvasElement,pigmentOnly=false){
+export function compositePaintStroke(ctx:CanvasRenderingContext2D,source:HTMLCanvasElement,s:Stroke,sourceX=0,sourceY=0,region?:RasterRegion,blendBase?:HTMLCanvasElement,unlitOil?:HTMLCanvasElement,oilHeight?:HTMLCanvasElement,pigmentOnly=false,resolvedGeometry?:ReturnType<typeof finalGeometry>){
  // v0.5.238 Silk Blend: new strokes only; every other stroke takes its old path.
  if((s.silkBlendVersion===1||s.silkBlendVersion===2)&&s.tool==='brush'){applySilkBlend(ctx,source,s,sourceX,sourceY,region,blendBase,true);return;}
  // v0.5.240 Blend mode on any paint brush: the stroke raster is only a mask.
@@ -41,7 +43,7 @@ export function compositePaintStroke(ctx:CanvasRenderingContext2D,source:HTMLCan
   return;
  }
  if(oilUsesPressureLoad(s)){
-  const geometry=finalGeometry(s),box=region??strokeRasterBounds(s,ctx.canvas.width,ctx.canvas.height,geometry);
+  const geometry=resolvedGeometry??finalGeometry(s),box=region??strokeRasterBounds(s,ctx.canvas.width,ctx.canvas.height,geometry);
   ctx.save();ctx.globalAlpha=s.opacity;ctx.globalCompositeOperation='source-over';
   const transported=(s.impastoVersion??0)>=15&&oilHeight&&
    transportOilHeight(s,geometry,box,oilHeight,unlitOil??blendBase??ctx.canvas,ctx,pigmentOnly);
@@ -62,7 +64,7 @@ export function compositePaintStroke(ctx:CanvasRenderingContext2D,source:HTMLCan
   if(box.width&&box.height)ctx.drawImage(source,box.x-sourceX,box.y-sourceY,box.width,box.height,box.x,box.y,box.width,box.height);
   ctx.restore();return;
  }
- if((s.impastoVersion??0)>=2&&(s.oilPickup??0)>0){
+ if((s.impastoVersion??0)>=2&&(s.impastoVersion??0)<20&&(s.oilPickup??0)>0){
   const box=region??strokeRasterBounds(s,ctx.canvas.width,ctx.canvas.height);
   const {x,y,width:w,height:h}=box;
   if(!w||!h)return;

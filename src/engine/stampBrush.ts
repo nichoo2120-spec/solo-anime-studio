@@ -1,7 +1,9 @@
+import {oilDragHeading} from './oilMotion';
+import {SweptOil} from './sweptOil';
 import {oilNib,shadeImpasto} from './impasto';
 import {carriedOilPigment} from './oilPigment';
 import {dragOilRelief} from './oilReliefTransport';
-import {oilBristleSpread,oilPaintLoad,oilUsesPressureLoad,oilWidthPressure} from '../core/impasto';
+import {oilBristleSpread,oilFlatLength,oilFlatSpread,oilPaintLoad,oilUsesPressureLoad,oilWidthPressure} from '../core/impasto';
 import {secondaryBitmapTip} from './bitmapTips';
 import type {BitmapMask} from '../core/bitmapBrush';
 /** v0.5.241 Stamp engine for Tip shape (stretch / squeeze) and Dual Brush.
@@ -63,7 +65,7 @@ export function stampDabs(s:Stroke,samples:PaintSamples):StampDab[]{
  const spacing=stampSpacing(s),sx=(s.tsScaleX??1)*(s.tsFlipX?-1:1),sy=(s.tsScaleY??1)*(s.tsRoundness??1)*(s.tsFlipY?-1:1),base=(s.tsAngle??0)*Math.PI/180;
  const tailSpan=Math.min(samples.total*.38,s.size*(s.oilTip==='flat'?.48:.58));
  const tailPressure=samples.points.at(-1)?.p??1;
- const loadByPressure=oilUsesPressureLoad(s);
+ const loadByPressure=oilUsesPressureLoad(s),flex=(s.impastoVersion??0)>=22;
  let segment=1,d=0,index=0,heading=0;
  const at=(dist:number)=>{
   while(segment<samples.points.length-1&&samples.arc[segment]<dist)segment++;
@@ -72,11 +74,14 @@ export function stampDabs(s:Stroke,samples:PaintSamples):StampDab[]{
   const pressure=s.pressure?pressureResponse(p.p**s.response,s.pressureCurve):1;
   const eased=oilWidthPressure(s,pressure);
   const width=s.pressure&&s.pressureWidth!==false||s.velocityTaper?widthResponse(eased*(s.velocityTaper?p.v:1),s):1;
-  const tipTail=(s.impastoVersion??0)>=3&&tailSpan>0&&s.pressure&&s.pressureWidth!==false?
+  const tipTail=!flex&&(s.impastoVersion??0)>=3&&tailSpan>0&&s.pressure&&s.pressureWidth!==false?
    1-((s.impastoVersion??0)>=7?.36:.78)*(1-clamp(tailPressure))*(1-clamp((samples.total-dist)/tailSpan)**.65):1;
   const radius=Math.max(.35,s.size*.5*width*tipTail*taperFactor(dist,samples.total,s.taperStart,s.taperEnd,Math.max(64,s.size*12)));
   let angle=base,rx=radius*Math.abs(sx),ry=radius*Math.abs(sy);
-  if((s.impastoVersion??0)>=9&&s.pressure)rx*=oilBristleSpread(s.size,dist,pressure);
+  if(s.pressure){
+   if(flex){rx*=oilFlatSpread(pressure);ry*=oilFlatLength(pressure);}
+   else if((s.impastoVersion??0)>=9)rx*=oilBristleSpread(s.size,dist,pressure);
+  }
   // Keep the direction available for pigment transport even if tip rotation is disabled.
   if((s.tsFollow||loadByPressure)&&samples.points.length>1){
    let start=segment-1,end=segment;
@@ -87,7 +92,10 @@ export function stampDabs(s:Stroke,samples:PaintSamples):StampDab[]{
    }
    const from=samples.points[start]??a,to=samples.points[end]??b;
    const dx=to.x-from.x,dy=to.y-from.y;
-   if((s.impastoVersion??0)<5||!s.pressure||dx*dx+dy*dy>.04)heading=Math.atan2(dy,dx);
+   if(flex){
+    const fallback=dist===0?Math.atan2(samples.points[1].y-p.y,samples.points[1].x-p.x):heading;
+    heading=oilDragHeading(samples.points,p,segment-1,s.size,fallback);
+   }else if((s.impastoVersion??0)<5||!s.pressure||dx*dx+dy*dy>.04)heading=Math.atan2(dy,dx);
    if(s.tsFollow)angle+=heading+Math.PI/2;
   }
   if(s.tsTilt){const tilt=tiltAt(raw,cum,samples.total?dist/samples.total:0);if(tilt){angle+=tilt.az*Math.PI/180;const lean=1-clamp(tilt.alt/90);rx*=1+1.5*lean;}}
@@ -131,6 +139,8 @@ function depositLoad(s:Stroke,dab:StampDab){
  if((s.impastoVersion??0)>=11||(s.impastoVersion??0)<8||max===0)return load;
  return load+Math.min(.10,max)*(1-load/max);
 }
+let oilFootprintMask:HTMLCanvasElement|undefined;
+let oilBristleMask:HTMLCanvasElement|undefined;
 let pickupMask:HTMLCanvasElement|undefined;
 let proportionalMask:HTMLCanvasElement|undefined;
 let flattenSurface:HTMLCanvasElement|undefined;
@@ -226,13 +236,13 @@ export function drawOilPickup(ctx:CanvasRenderingContext2D,base:HTMLCanvasElemen
  const wet=s.oilPickup??.15;
  if(!wet)return;
  const {x,y,width,height}=box;
- const mask=oilPickupContext(s,width,height),canvas=mask.canvas;
  if((s.impastoVersion??0)>=8&&!s.transform&&!s.perspective){
   const dabs=stampPlan(s,g).dabs;
   const pickup=oilPickupDabs(s,dabs,wet);
   if(!pickup.some(d=>d.level>0))return;
   const tint=carriedOilPigment(base,s,dabs,box,baseX,baseY);
   if(!tint)return;
+  const mask=oilPickupContext(s,width,height),canvas=mask.canvas;
   drawOilPickupMask(mask,s,pickup,x,y);
   if(flatten){
    const surface=flattenSurface=fit(flattenSurface,width,height),local=surface.getContext('2d')!;
@@ -259,6 +269,7 @@ export function drawOilPickup(ctx:CanvasRenderingContext2D,base:HTMLCanvasElemen
   buckets[(direction+8)%8].push({...d,level:d.level*oilDabCoverage(transport,s.tipSpacing??.055)});
  }
  const travel=Math.max(1,Math.min(18,s.size*.22));
+ const mask=oilPickupContext(s,width,height),canvas=mask.canvas;
  for(const [index,dabs] of buckets.entries()){
   if(!dabs.length)continue;
   mask.clearRect(0,0,width,height);
@@ -298,23 +309,27 @@ const combine=(mode:DualMode,a:number,b:number,amount:number)=>{
 export function stampBounds(s:Stroke,width:number,height:number,g:ReturnType<typeof strokeGeometry>,plan?:StampPlan):RasterRegion{
  // Canvas rounds some rotated antialiased texels differently if the scratch
  // surface origin changes. Mouse marks retain their original raster bounds.
- const tightOilBounds=s.impastoVersion===5||(s.impastoVersion??0)>=6&&s.pressure===true;
- if(tightOilBounds&&plan&&!s.dbTip&&!s.stampTexture)return oilDabBounds(s,plan.dabs,width,height);
+ const tightOilBounds=(s.impastoVersion??0)>=20||s.impastoVersion===5||(s.impastoVersion??0)>=6&&s.pressure===true;
+ if(tightOilBounds&&plan&&!s.dbTip&&!s.stampTexture){
+  const paintOnly=(s.impastoVersion??0)>=21&&plan.dabs.length>3&&
+   (!oilUsesPressureLoad(s)||!s.oilPickup||plan.dabs.every(d=>(d.paintLoad??1)===1));
+  return oilDabBounds(s,plan.dabs,width,height,paintOnly?.81:1);
+ }
  const pad=Math.ceil(s.size*stampExtent(s)+6);let l=Infinity,t=Infinity,r=-Infinity,b=-Infinity;
  for(const p of [...g.points,...g.cubics.flatMap(c=>[c.c1,c.c2])]){l=Math.min(l,p.x);t=Math.min(t,p.y);r=Math.max(r,p.x);b=Math.max(b,p.y);}
  if(!Number.isFinite(l))return {x:0,y:0,width:0,height:0};
  const x=Math.max(0,Math.floor(l-pad)),y=Math.max(0,Math.floor(t-pad));return {x,y,width:Math.max(0,Math.min(width,Math.ceil(r+pad))-x),height:Math.max(0,Math.min(height,Math.ceil(b+pad))-y)};
 }
 /** Actual oil nib extents, including the three-pixel lighting stencil. */
-function oilDabBounds(s:Stroke,dabs:StampDab[],width:number,height:number):RasterRegion{
+function oilDabBounds(s:Stroke,dabs:StampDab[],width:number,height:number,reach=1):RasterRegion{
  const flat=s.oilTip==='bristle'||s.oilTip==='flat'||(s.impastoVersion??0)>=10&&s.pressure||(s.impastoVersion??0)>=6&&s.pressure&&s.oilTip!=='filbert',pad=5;
  let left=Infinity,top=Infinity,right=-Infinity,bottom=-Infinity;
  for(const d of dabs){
   const cos=Math.cos(d.angle),sin=Math.sin(d.angle),x1=d.rx*cos,x2=d.ry*sin,y1=d.rx*sin,y2=d.ry*cos;
   const rx=flat?Math.abs(x1)+Math.abs(x2):Math.hypot(x1,x2);
   const ry=flat?Math.abs(y1)+Math.abs(y2):Math.hypot(y1,y2);
-  left=Math.min(left,d.x-rx-pad);top=Math.min(top,d.y-ry-pad);
-  right=Math.max(right,d.x+rx+pad);bottom=Math.max(bottom,d.y+ry+pad);
+  left=Math.min(left,d.x-rx*reach-pad);top=Math.min(top,d.y-ry*reach-pad);
+  right=Math.max(right,d.x+rx*reach+pad);bottom=Math.max(bottom,d.y+ry*reach+pad);
  }
  if(!dabs.length)return {x:0,y:0,width:0,height:0};
  const x=Math.max(0,Math.floor(left)),y=Math.max(0,Math.floor(top));
@@ -323,7 +338,15 @@ function oilDabBounds(s:Stroke,dabs:StampDab[],width:number,height:number):Raste
 /** Draw the whole stamp stroke (colour with coverage alpha) onto ctx. */
 export type StampPlan={samples:PaintSamples;dabs:StampDab[];dual:StampDab[]};
 /** All dabs of a stamp stroke (main and second tip). */
-export function stampPlan(s:Stroke,g:ReturnType<typeof strokeGeometry>):StampPlan{const samples=paintSamples(g,.25);return {samples,dabs:stampDabs(s,samples),dual:s.dbTip?dualDabs(s,samples):[]};}
+export function stampPlan(s:Stroke,g:ReturnType<typeof strokeGeometry>):StampPlan{
+ const cached=(s.impastoVersion??0)>=21?sweptPlans.get(g):undefined;
+ if(cached?.stroke===s)return cached.plan;
+ const samples=paintSamples(g,.25);
+ const plan={samples,dabs:stampDabs(s,samples),dual:s.dbTip?dualDabs(s,samples):[]};
+ if((s.impastoVersion??0)>=21)sweptPlans.set(g,{stroke:s,plan});
+ return plan;
+}
+const sweptPlans=new WeakMap<ReturnType<typeof strokeGeometry>,{stroke:Stroke;plan:StampPlan}>();
 /** Conservative half-size of one dab on the canvas (the nib image reaches about 0.72 of rx*2). */
 const dabReach=(d:StampDab)=>Math.max(Math.abs(d.rx),Math.abs(d.ry))*1.5+3;
 const sameDab=(a:StampDab,b:StampDab)=>a.x===b.x&&a.y===b.y&&a.rx===b.rx&&a.ry===b.ry&&a.angle===b.angle&&a.level===b.level&&a.index===b.index;
@@ -335,20 +358,54 @@ export function stampChange(before:StampDab[],after:StampDab[]):RasterRegion|und
  if(!Number.isFinite(l))return undefined;const x=Math.floor(l),y=Math.floor(t);return {x,y,width:Math.ceil(r)-x,height:Math.ceil(b)-y};
 }
 const touches=(d:StampDab,box:RasterRegion)=>{const e=dabReach(d);return d.x+e>=box.x&&d.x-e<=box.x+box.width&&d.y+e>=box.y&&d.y-e<=box.y+box.height;};
-export function drawStampStroke(ctx:CanvasRenderingContext2D,s:Stroke,g:ReturnType<typeof strokeGeometry>,clip?:RasterRegion,given?:StampPlan,heightOnly=false,deposit=false,unlit=false):RasterRegion|undefined{
+export function drawStampStroke(ctx:CanvasRenderingContext2D,s:Stroke,g:ReturnType<typeof strokeGeometry>,clip?:RasterRegion,given?:StampPlan,heightOnly=false,deposit=false,unlit=false,baseHeight?:HTMLCanvasElement):RasterRegion|undefined{
  // Work in document space; the context's transform is applied when drawing.
  if(s.natureVersion===1){drawNatureStroke(ctx,s,g,clip);return clip;}
  const m=ctx.getTransform(),inv=m.inverse(),corners=[[0,0],[ctx.canvas.width,0],[0,ctx.canvas.height],[ctx.canvas.width,ctx.canvas.height]].map(([x,y])=>({x:inv.a*x+inv.c*y+inv.e,y:inv.b*x+inv.d*y+inv.f}));
  const vl=Math.floor(Math.min(...corners.map(c=>c.x))),vt=Math.floor(Math.min(...corners.map(c=>c.y))),vr=Math.ceil(Math.max(...corners.map(c=>c.x))),vb=Math.ceil(Math.max(...corners.map(c=>c.y)));
  const prepared=given??((s.impastoVersion??0)>=5?stampPlan(s,g):undefined);
- const full=stampBounds(s,1e7,1e7,g,prepared);let x0=Math.max(full.x,vl),y0=Math.max(full.y,vt),x1=Math.min(full.x+full.width,vr),y1=Math.min(full.y+full.height,vb);
+ // A swept footprint lies inside 81% of the dab axes; keep five pixels
+ // around it for the lighting kernel. Pickup keeps its own untrimmed bounds.
+ const full=(s.impastoVersion??0)>=21&&prepared&&prepared.dabs.length>3&&!s.dbTip&&!s.stampTexture
+  ?oilDabBounds(s,prepared.dabs,1e7,1e7,.81):stampBounds(s,1e7,1e7,g,prepared);
+ let x0=Math.max(full.x,vl),y0=Math.max(full.y,vt),x1=Math.min(full.x+full.width,vr),y1=Math.min(full.y+full.height,vb);
  // Live redraw of only the changed area: the result is per pixel the same as a full redraw.
  if(clip&&!s.impastoVersion){x0=Math.max(x0,clip.x);y0=Math.max(y0,clip.y);x1=Math.min(x1,clip.x+clip.width);y1=Math.min(y1,clip.y+clip.height);}
  const box={x:x0,y:y0,width:Math.max(0,x1-x0),height:Math.max(0,y1-y0)};
  if(!box.width||!box.height||!s.stampTip)return undefined;
  const plan=prepared??stampPlan(s,g),dabs=clip&&!s.impastoVersion?plan.dabs.filter(d=>touches(d,box)):plan.dabs,dual=clip&&!s.impastoVersion?plan.dual.filter(d=>touches(d,box)):plan.dual;
  const A=surfaceA=fit(surfaceA,box.width,box.height),ac=A.getContext('2d',{willReadFrequently:!!s.dbTip})!;ac.clearRect(0,0,box.width,box.height);
- stamp(ac,(deposit||heightOnly)&&oilUsesPressureLoad(s)?dabs.map(d=>({...d,level:d.level*oilDabCoverage(depositLoad(s,d),(s.impastoVersion??0)>=13?stampSpacing(s):s.tipSpacing??.055)})):dabs,s.stampTip,s.stampHardness??.7,s.stampTexture??0,box.x,box.y,undefined,undefined,s.impastoVersion?s:undefined);
+ const pressureDeposit=(deposit||heightOnly)&&oilUsesPressureLoad(s);
+ const dryBristles=(s.impastoVersion??0)>=23&&pressureDeposit&&dabs.length>1;
+ const coverage=pressureDeposit?dabs.map(d=>({...d,level:dryBristles
+  ?d.level*Number(depositLoad(s,d)>0)
+  :d.level*oilDabCoverage(depositLoad(s,d),(s.impastoVersion??0)>=13?stampSpacing(s):s.tipSpacing??.055)})):dabs;
+ if((s.impastoVersion??0)>=21&&!s.dbTip&&!coverage.some(d=>d.level>0))return box;
+ const swept=(s.impastoVersion??0)>=21&&(dabs.length>3||dryBristles)
+  ?new SweptOil(dabs,box,(s.impastoVersion??0)>=22,(s.impastoVersion??0)>=23?s.size*.5:undefined):undefined;
+ if((s.impastoVersion??0)<24||!swept||s.dbTip)stamp(ac,coverage,s.stampTip,s.stampHardness??.7,s.stampTexture??0,box.x,box.y,undefined,undefined,s.impastoVersion?s:undefined);
+ if(swept){
+  const footprint=oilFootprintMask=fit(oilFootprintMask,box.width,box.height);
+  const coverage=footprint.getContext('2d')!;
+  coverage.clearRect(0,0,box.width,box.height);
+  coverage.fill(swept.footprint());
+  swept.chipEnds(coverage);
+  const lanes=dryBristles?swept.dryLanes():undefined;
+  if(lanes){
+   const bristles=oilBristleMask=fit(oilBristleMask,box.width,box.height),mask=bristles.getContext('2d')!;
+   mask.clearRect(0,0,box.width,box.height);
+   mask.fill(lanes);
+   coverage.globalCompositeOperation='destination-in';
+   coverage.drawImage(bristles,0,0);
+   coverage.globalCompositeOperation='source-over';
+  }
+  const continuous=(s.impastoVersion??0)>=24&&!s.dbTip;
+  ac.globalCompositeOperation=continuous?'source-over':'destination-in';
+  if(continuous)ac.globalAlpha=dabs.reduce((total,d)=>total+d.level,0)/dabs.length;
+  ac.drawImage(footprint,0,0);
+  ac.globalAlpha=1;
+  ac.globalCompositeOperation='source-over';
+ }
  if(s.dbTip){
   const B=surfaceB=fit(surfaceB,box.width,box.height),bc=B.getContext('2d',{willReadFrequently:true})!;bc.clearRect(0,0,box.width,box.height);
   stamp(bc,dual,s.dbTip,s.dbHardness??.7,s.dbTexture??0,box.x,box.y,s.dbNatureTip,s.dbBitmap);
@@ -358,7 +415,7 @@ export function drawStampStroke(ctx:CanvasRenderingContext2D,s:Stroke,g:ReturnTy
   ac.putImageData(ai,0,0);
  }
  if((s.stampTexture??0)>0)erodePaintingGrain(ac,s.stampTip,(s.stampTexture??0)*.6,box.x,box.y,box.width,box.height);
- if(s.impastoVersion&&!unlit)shadeImpasto(ac,s,dabs,box,heightOnly);
+ if(s.impastoVersion&&!unlit)shadeImpasto(ac,s,dabs,box,heightOnly,swept,baseHeight);
  else{ac.globalCompositeOperation='source-in';ac.fillStyle=s.color;ac.fillRect(0,0,box.width,box.height);ac.globalCompositeOperation='source-over';}
  if(clip&&!!s.impastoVersion){ctx.save();ctx.beginPath();ctx.rect(clip.x,clip.y,clip.width,clip.height);ctx.clip();ctx.drawImage(A,box.x,box.y);ctx.restore();}
  else ctx.drawImage(A,box.x,box.y);
