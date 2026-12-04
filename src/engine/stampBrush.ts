@@ -163,7 +163,7 @@ function oilPickupDabs(s:Stroke,dabs:StampDab[],wet:number){
  return dabs.map(d=>({...d,level:d.level*oilDabCoverage((1-(d.paintLoad??1))*transfer,s.tipSpacing??.055)}));
 }
 const liftNibs=new WeakMap<HTMLCanvasElement,Map<number,HTMLCanvasElement>>();
-function drawOilPickupMask(mask:CanvasRenderingContext2D,s:Stroke,dabs:StampDab[],x:number,y:number){
+function drawOilPickupMask(mask:CanvasRenderingContext2D,s:Stroke,dabs:StampDab[],x:number,y:number,pixelsOnly=false){
  const {width,height}=mask.canvas;
  if((s.impastoVersion??0)<13){
   mask.clearRect(0,0,width,height);
@@ -205,7 +205,8 @@ function drawOilPickupMask(mask:CanvasRenderingContext2D,s:Stroke,dabs:StampDab[
   pixels.data[i+3]=pixels.data[i];
   pixels.data[i]=pixels.data[i+1]=pixels.data[i+2]=255;
  }
- mask.putImageData(pixels,0,0);
+ if(!pixelsOnly)mask.putImageData(pixels,0,0);
+ return pixels;
 }
 export function transportOilHeight(s:Stroke,g:ReturnType<typeof strokeGeometry>,box:RasterRegion,
  height:HTMLCanvasElement,pigment?:HTMLCanvasElement,target?:CanvasRenderingContext2D,unlit=false){
@@ -218,8 +219,8 @@ export function transportOilHeight(s:Stroke,g:ReturnType<typeof strokeGeometry>,
  const rows=Math.min(box.y+box.height,tight.y+tight.height)-y;
  if(width<=0||rows<=0)return false;
  const mask=oilPickupContext(s,width,rows);
- drawOilPickupMask(mask,s,dabs,x,y);
- return dragOilRelief(s,{x,y,width,height:rows},dabs,mask,height,pigment,target,unlit);
+ const amount=drawOilPickupMask(mask,s,dabs,x,y,true);
+ return dragOilRelief(s,{x,y,width,height:rows},dabs,mask,height,pigment,target,unlit,amount);
 }
 export function flattenOilHeight(ctx:CanvasRenderingContext2D,s:Stroke,g:ReturnType<typeof strokeGeometry>,box:RasterRegion){
  if(!box.width||!box.height||!s.stampTip||s.transform||s.perspective)return;
