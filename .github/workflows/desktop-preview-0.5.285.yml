@@ -1,0 +1,81 @@
+name: Desktop 0.5.285 manual preview
+
+on:
+  push:
+    branches: [desktop-preview-0.5.285]
+    paths: [.github/workflows/desktop-preview-0.5.285.yml]
+
+permissions:
+  contents: read
+
+jobs:
+  windows-preview:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ee49391a057595d098c5737a78ceebddc3d39636
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - name: Build Windows installer
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+        run: npm run dist:win
+      - run: node scripts/release-desktop.cjs verify
+      - run: node tests/desktop-smoke.mjs
+      - name: Make the preview ZIP
+        shell: bash
+        run: |
+          python - <<'PY'
+          import hashlib
+          import subprocess
+          from pathlib import Path
+          from zipfile import ZipFile, ZIP_DEFLATED, ZIP_STORED
+          base = 'd83f3e4fe88ed4d8772dbc028598bcea12b5517b'
+          paths = subprocess.check_output(['git', 'diff', '--name-only', '--diff-filter=ACMRT', '-z', base, 'HEAD']).decode().rstrip('\0').split('\0')
+          installer = Path('release/SoloAnimeStudio-Setup-0.5.285.exe')
+          assets = [installer, Path(str(installer) + '.blockmap'), Path('release/latest.yml')]
+          for asset in assets:
+              assert asset.stat().st_size > 0
+          target = Path('SoloAnimeStudio-0.5.285-Oil-Stroke-Preview.zip')
+          with ZipFile(target, 'w', ZIP_DEFLATED) as archive:
+              for path in sorted(paths):
+                  archive.writestr(path, subprocess.check_output(['git', 'show', 'HEAD:' + path]))
+              for asset in assets:
+                  archive.write(asset, asset.as_posix(), compress_type=ZIP_STORED if asset == installer else ZIP_DEFLATED)
+          with ZipFile(target) as archive:
+              assert set(archive.namelist()) == set(paths + [asset.as_posix() for asset in assets])
+              assert archive.testzip() is None
+          checksum = hashlib.file_digest(target.open('rb'), 'sha256').hexdigest()
+          print(f'{target.name} {checksum}')
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: manual-windows-preview
+          path: SoloAnimeStudio-0.5.285-Oil-Stroke-Preview.zip
+          if-no-files-found: error
+  publish-preview:
+    runs-on: ubuntu-latest
+    needs: windows-preview
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: manual-windows-preview
+      - name: Publish the manual preview
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create v0.5.285-preview.1 SoloAnimeStudio-0.5.285-Oil-Stroke-Preview.zip \
+            --repo "$GITHUB_REPOSITORY" \
+            --target ee49391a057595d098c5737a78ceebddc3d39636 \
+            --prerelease --latest=false \
+            --title "Solo Anime Studio 0.5.285 Windows preview" \
+            --notes "Manual Windows preview with the Sketch Painting stroke queue fix. Extract the ZIP and run the installer in the release folder. Windows startup passed. The stable timing checks for this version are still failing."
