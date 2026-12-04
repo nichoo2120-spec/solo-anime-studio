@@ -1,0 +1,54 @@
+name: Desktop 0.5.286 manual preview
+
+on:
+  push:
+    branches: [desktop-preview-0.5.286]
+    paths: [.github/workflows/desktop-preview-0.5.286.yml]
+
+permissions:
+  contents: read
+
+jobs:
+  windows-preview:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 78a95d635524597789faf1f082f07b120edeb9ea
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - name: Build Windows installer
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+        run: npm run dist:win
+      - run: node scripts/release-desktop.cjs verify
+      - run: node tests/desktop-smoke.mjs
+      - uses: actions/upload-artifact@v4
+        with:
+          name: manual-windows-preview
+          path: release/SoloAnimeStudio-Setup-0.5.286.exe
+          if-no-files-found: error
+  publish-preview:
+    runs-on: ubuntu-latest
+    needs: windows-preview
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: manual-windows-preview
+      - name: Publish the manual preview
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create v0.5.286-preview.1 SoloAnimeStudio-Setup-0.5.286.exe \
+            --repo "$GITHUB_REPOSITORY" \
+            --target 78a95d635524597789faf1f082f07b120edeb9ea \
+            --prerelease --latest=false \
+            --title "Solo Anime Studio 0.5.286 Windows preview" \
+            --notes "Manual Windows installer with oil brush performance improvements. Windows startup and installer integrity passed. The stable timing checks for this version are still failing."
