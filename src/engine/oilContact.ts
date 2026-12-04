@@ -21,6 +21,12 @@ function ease(v: number) {
 
 const cache = new Map<string, HTMLCanvasElement>();
 const sweptContacts = new Map<string, HTMLCanvasElement>();
+const contactBounds=new WeakMap<HTMLCanvasElement,{left:number;top:number;right:number;bottom:number}>();
+
+export function oilContactBounds(s:ImpastoControls){
+ const atlas=oilContact(s,1);
+ return contactBounds.get(atlas);
+}
 
 function sweptContact(softness:number,loaded:boolean,cpu:boolean){
  const key=[softness,loaded,cpu].join(':');
@@ -34,6 +40,18 @@ function sweptContact(softness:number,loaded:boolean,cpu:boolean){
  ctx.fill(loaded?loadedOilContactPath():flatOilContactPath());
  ctx.resetTransform();
  ctx.filter='none';
+ if(cpu){
+  const {width,height}=canvas,alpha=ctx.getImageData(0,0,width,height).data;
+  let left=width,top=height,right=0,bottom=0;
+  for(let y=0;y<height;y++)for(let x=0;x<width;x++)if(alpha[(y*width+x)*4+3]){
+   left=Math.min(left,x);top=Math.min(top,y);right=Math.max(right,x+1);bottom=Math.max(bottom,y+1);
+  }
+  // Include a source texel for bilinear sampling near the contact boundary.
+  contactBounds.set(canvas,{
+   left:2*(left-1)/width-1,top:2*(top-1)/height-1,
+   right:2*(right+1)/width-1,bottom:2*(bottom+1)/height-1,
+  });
+ }
  if(sweptContacts.size>=16)sweptContacts.delete(sweptContacts.keys().next().value!);
  sweptContacts.set(key,canvas);
  return canvas;

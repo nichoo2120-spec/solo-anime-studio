@@ -1,4 +1,5 @@
 import {oilDragHeading} from './oilMotion';
+import {oilContactBounds} from './oilContact';
 import {SweptOil} from './sweptOil';
 import {oilNib,shadeImpasto} from './impasto';
 import {carriedOilPigment} from './oilPigment';
@@ -314,6 +315,20 @@ export function stampBounds(s:Stroke,width:number,height:number,g:ReturnType<typ
  // surface origin changes. Mouse marks retain their original raster bounds.
  const tightOilBounds=(s.impastoVersion??0)>=20||s.impastoVersion===5||(s.impastoVersion??0)>=6&&s.pressure===true;
  if(tightOilBounds&&plan&&!s.dbTip&&!s.stampTexture){
+  if((s.impastoVersion??0)>=26&&plan.dabs.length===1){
+   const tip=oilContactBounds(s);
+   if(tip){
+    const {x,y,rx,ry,angle}=plan.dabs[0],cos=Math.cos(angle),sin=Math.sin(angle);
+    const corners=[tip.left,tip.right].flatMap(u=>[tip.top,tip.bottom].map(v=>({
+     x:x+u*rx*cos-v*ry*sin,y:y+u*rx*sin+v*ry*cos,
+    })));
+    const left=Math.max(0,Math.floor(Math.min(...corners.map(p=>p.x)))-5);
+    const top=Math.max(0,Math.floor(Math.min(...corners.map(p=>p.y)))-5);
+    const right=Math.min(width,Math.ceil(Math.max(...corners.map(p=>p.x)))+5);
+    const bottom=Math.min(height,Math.ceil(Math.max(...corners.map(p=>p.y)))+5);
+    return {x:left,y:top,width:Math.max(0,right-left),height:Math.max(0,bottom-top)};
+   }
+  }
   const paintOnly=(s.impastoVersion??0)>=21&&plan.dabs.length>3&&
    (!oilUsesPressureLoad(s)||!s.oilPickup||plan.dabs.every(d=>(d.paintLoad??1)===1));
   return oilDabBounds(s,plan.dabs,width,height,paintOnly?.81:1);

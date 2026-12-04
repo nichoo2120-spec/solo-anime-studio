@@ -190,6 +190,20 @@ export class LiveBlendWorker{
    return {preview,done:Promise.resolve(preview)};
   }
   if(j.oilTip){j.oilFinal=s;this.updateOilTip(s);}
+  if(j.initialOilContact&&j.initialOilBounds&&s.points.length>1&&oilHardwareUnavailable()){
+   // The worker can still be loading on the first quick stroke after startup.
+   // A small patch can finish immediately with the same raster used to replay it.
+   const bounds=strokeRasterBounds(s,j.source.width,j.source.height);
+   if(bounds.width*bounds.height<=32_768){
+    const preview=this.surface,ctx=preview.getContext('2d')!;
+    ctx.save();
+    ctx.globalAlpha=s.opacity;
+    drawStroke(ctx,s,'final',undefined,false,true);
+    ctx.restore();
+    this.resolveFinal(j);
+    return {preview,done:Promise.resolve(preview)};
+   }
+  }
   if(j.initialOilContact&&j.initialOilBounds){
    this.surface.getContext('2d')!.drawImage(j.initialOilContact,j.initialOilBounds.x,j.initialOilBounds.y);
    j.initialOilContact=undefined;
