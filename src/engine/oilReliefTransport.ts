@@ -33,14 +33,16 @@ export function dragOilRelief(s: Stroke, box: RasterRegion, dabs: StampDab[],
                               pigment?: HTMLCanvasElement, target?: CanvasRenderingContext2D, unlit = false, pickupMask?: ImageData) {
  const {x,y,width:w,height:h} = box;
  const amount = (pickupMask??mask.getImageData(0,0,w,h)).data;
- const ctx=height.getContext('2d')!,relief=ctx.getImageData(x,y,w,h);
+ const ctx=height.getContext('2d')!;
  const tiles=(s.impastoVersion??0)>=24?oilHeightTiles(height):undefined;
+ const updatingHeight=!target||!pigment;
+ const relief=updatingHeight||!tiles?ctx.getImageData(x,y,w,h):undefined;
  const high=tiles?.read(ctx,box,relief),limit=high?765:255;
  const size = w*h;
  const original = new Float32Array(size);
  let hasMaterial = false;
  for(let i=0,k=0;i<size;i++,k+=4) {
-  const value = high?high[i]*255:relief.data[k]*relief.data[k+3]/255;
+  const value = high?high[i]*255:relief!.data[k]*relief!.data[k+3]/255;
   original[i] = value;
   if(value && amount[k+3]) hasMaterial = true;
  }
@@ -122,11 +124,11 @@ export function dragOilRelief(s: Stroke, box: RasterRegion, dabs: StampDab[],
    if(!outgoing[i]&&!incoming[i]) continue;
    const v=updated(i);
    if(high)high[i]=v/255;
-   relief.data[k]=relief.data[k+1]=relief.data[k+2]=v;
-   relief.data[k+3]=v>0?255:0;
+   relief!.data[k]=relief!.data[k+1]=relief!.data[k+2]=v;
+   relief!.data[k+3]=v>0?255:0;
   }
-  if(high)tiles!.write(ctx,box,relief,1,'replace',high);
-  ctx.putImageData(relief,x,y);
+  if(high)tiles!.write(ctx,box,relief!,1,'replace',high);
+  ctx.putImageData(relief!,x,y);
   return true;
  }
  const frame=target.getImageData(x,y,w,h),out=frame.data;

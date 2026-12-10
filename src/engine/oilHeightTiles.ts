@@ -11,11 +11,21 @@ export class OilHeightTiles{
  snapshot():OilHeightTileData{return [...this.tiles];}
  read(fallback:CanvasRenderingContext2D,region:RasterRegion,existing?:ImageData){
   const {x,y,width,height}=region;
-  const bytes=(existing??fallback.getImageData(x,y,width,height)).data,data=new Float32Array(width*height);
-  for(let i=0;i<data.length;i++)data[i]=bytes[i*4]/255*bytes[i*4+3]/255;
+  const data=new Float32Array(width*height);
+  let bytes=existing?.data;
   this.each(region,(key,tx,ty,left,top,right,bottom)=>{
    const tile=this.tiles.get(key);
-   if(!tile)return;
+   if(!tile){
+    // Only uncovered tiles need the byte plane. A fully tiled wet stroke
+    // can reuse its float heights without a synchronous canvas readback.
+    bytes??=fallback.getImageData(x,y,width,height).data;
+    for(let row=top;row<bottom;row++){
+     const end=(row-y)*width+right-x;
+     for(let i=(row-y)*width+left-x;i<end;i++)
+      data[i]=bytes[i*4]/255*bytes[i*4+3]/255;
+    }
+    return;
+   }
    for(let row=top;row<bottom;row++){
     const offset=(row-ty)*tileSize+left-tx;
     data.set(tile.subarray(offset,offset+right-left),(row-y)*width+left-x);
