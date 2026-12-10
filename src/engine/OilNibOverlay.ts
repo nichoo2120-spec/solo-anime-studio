@@ -84,6 +84,8 @@ export class OilNibOverlay{
   ctx.drawImage(patch.image,x,y,width,height);
  }
  get visible(){return !!this.shown;}
+ /** Whether this overlay is painting, or showing, the given stroke. */
+ holds(id:string){return this.sentId===id||this.latest?.id===id||this.shown?.id===id;}
  private send(){
   const want=this.wanted;
   if(!want||this.pending||!this.start())return;
