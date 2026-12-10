@@ -236,6 +236,31 @@ export function flattenOilHeight(ctx:CanvasRenderingContext2D,s:Stroke,g:ReturnT
  mask.globalCompositeOperation='source-over';
  ctx.save();ctx.globalAlpha=s.opacity;ctx.globalCompositeOperation='source-atop';ctx.drawImage(canvas,x,y);ctx.restore();
 }
+/** The pressure-loaded pickup layer that drawOilPickup draws at box.x, box.y
+ * (v8+, not flattened). The live oil worker builds it in parallel. */
+export function oilPickupLayer(base:HTMLCanvasElement,s:Stroke,g:ReturnType<typeof strokeGeometry>,box:RasterRegion,baseX=0,baseY=0):HTMLCanvasElement|undefined{
+ if(!s.stampTip||!box.width||!box.height)return;
+ const wet=s.oilPickup??.15;
+ if(!wet)return;
+ if(!((s.impastoVersion??0)>=8&&!s.transform&&!s.perspective))return;
+ const {x,y,width,height}=box;
+ const dabs=stampPlan(s,g).dabs;
+ const pickup=oilPickupDabs(s,dabs,wet);
+ if(!pickup.some(d=>d.level>0))return;
+ const tint=carriedOilPigment(base,s,dabs,box,baseX,baseY);
+ if(!tint)return;
+ const mask=oilPickupContext(s,width,height),canvas=mask.canvas;
+ drawOilPickupMask(mask,s,pickup,x,y);
+ mask.globalCompositeOperation='source-in';
+ if((s.impastoVersion??0)>=11)mask.drawImage(tint,-(x%4),-(y%4),tint.width*4,tint.height*4);
+ else mask.drawImage(tint,0,0);
+ mask.globalCompositeOperation='source-over';
+ return canvas;
+}
+/** True when drawOilPickup would draw exactly oilPickupLayer. */
+export function oilPickupLayerApplies(s:Stroke,flatten=false){
+ return !flatten&&(s.impastoVersion??0)>=8&&!s.transform&&!s.perspective;
+}
 export function drawOilPickup(ctx:CanvasRenderingContext2D,base:HTMLCanvasElement,s:Stroke,g:ReturnType<typeof strokeGeometry>,box:RasterRegion,baseX=0,baseY=0,flatten=false){
  if(!s.stampTip||!box.width||!box.height)return;
  const wet=s.oilPickup??.15;

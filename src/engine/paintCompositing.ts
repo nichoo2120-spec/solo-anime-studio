@@ -2,7 +2,7 @@ import {isBrushBlendVersion} from '../core/brushBlend';
 import {applyNativeBrushMix} from './nativeBrushMix';
 import {applySilkBlend} from './silkBlend';
 import {renderBrushBlend} from './brushBlend';
-import {drawOilPickup,stampBounds,stampExtent,stampPlan,transportOilHeight} from './stampBrush';
+import {drawOilPickup,oilPickupLayerApplies,stampBounds,stampExtent,stampPlan,transportOilHeight} from './stampBrush';
 import {oilUsesPressureLoad} from '../core/impasto';
 import {applyWetSmudge} from './wetSmudge';
 import {applyGentleBlend} from './gentleBlend';
@@ -33,7 +33,7 @@ export function strokeRasterBounds(s:Stroke,width:number,height:number,g=finalGe
 /** The layer boundary owns opacity. New watercolor modes never alter coverage
  * inside a stroke. Historical strokes and ordinary brushes use Canvas unchanged. */
 let oilPickupSurface:HTMLCanvasElement|undefined;
-export function compositePaintStroke(ctx:CanvasRenderingContext2D,source:HTMLCanvasElement,s:Stroke,sourceX=0,sourceY=0,region?:RasterRegion,blendBase?:HTMLCanvasElement,unlitOil?:HTMLCanvasElement,oilHeight?:HTMLCanvasElement,pigmentOnly=false,resolvedGeometry?:ReturnType<typeof finalGeometry>){
+export function compositePaintStroke(ctx:CanvasRenderingContext2D,source:HTMLCanvasElement,s:Stroke,sourceX=0,sourceY=0,region?:RasterRegion,blendBase?:HTMLCanvasElement,unlitOil?:HTMLCanvasElement,oilHeight?:HTMLCanvasElement,pigmentOnly=false,resolvedGeometry?:ReturnType<typeof finalGeometry>,pickupLayer?:{base:HTMLCanvasElement;image?:CanvasImageSource}){
  // v0.5.238 Silk Blend: new strokes only; every other stroke takes its old path.
  if((s.silkBlendVersion===1||s.silkBlendVersion===2)&&s.tool==='brush'){applySilkBlend(ctx,source,s,sourceX,sourceY,region,blendBase,true);return;}
  // v0.5.240 Blend mode on any paint brush: the stroke raster is only a mask.
@@ -48,8 +48,15 @@ export function compositePaintStroke(ctx:CanvasRenderingContext2D,source:HTMLCan
   const transported=(s.impastoVersion??0)>=15&&oilHeight&&
    transportOilHeight(s,geometry,box,oilHeight,unlitOil??blendBase??ctx.canvas,ctx,pigmentOnly);
   if(transported){ /* The transported material is already composited. */ }
-  else if(unlitOil)drawOilPickup(ctx,unlitOil,s,geometry,box,0,0,(s.impastoVersion??0)<15);
-  else if(blendBase)drawOilPickup(ctx,blendBase,s,geometry,box);
+  else if(unlitOil){
+   // v0.5.292: a pickup layer built in parallel from the same inputs.
+   if(pickupLayer?.base===unlitOil&&oilPickupLayerApplies(s,(s.impastoVersion??0)<15)){if(pickupLayer.image&&box.width&&box.height)ctx.drawImage(pickupLayer.image,box.x,box.y);}
+   else drawOilPickup(ctx,unlitOil,s,geometry,box,0,0,(s.impastoVersion??0)<15);
+  }
+  else if(blendBase){
+   if(pickupLayer?.base===blendBase&&oilPickupLayerApplies(s)){if(pickupLayer.image&&box.width&&box.height)ctx.drawImage(pickupLayer.image,box.x,box.y);}
+   else drawOilPickup(ctx,blendBase,s,geometry,box);
+  }
   else if((s.oilPickup??0)>0&&box.width&&box.height){
    const sample=oilPickupSurface??=document.createElement('canvas');
    // Gutter includes the pigment sampled behind the nib.

@@ -20,6 +20,7 @@ import type {OilLayerHistory} from './LiveBlendWorker';
 import {newProject,type Layer,type Project} from '../core/model';
 import {resetDryBristleV3MixModel} from './dryBristleV3';
 import type {RasterRegion} from './liveRaster';
+import {oilUsesPressureLoad} from '../core/impasto';
 Object.defineProperty(globalThis,'document',{value:{createElement:(tag:string)=>{if(tag!=='canvas')throw Error('Unsupported worker element');return new OffscreenCanvas(1,1);}}});
 type Message={kind:'begin'|'update'|'cancel'|'warm-oil';currentOilCpu?:boolean;oilControls?:ImpastoControls;token:number;serial:number;width:number;height:number;base?:ImageBitmap;blankOil?:boolean;oilPigment?:ImageBitmap;oilHeight?:ImageBitmap;oilFloat?:OilHeightTileData;oilHistory?:OilLayerHistory;readFrequently?:boolean;nativeDelta?:boolean;basePixels?:Uint8ClampedArray;deltaPixels?:Uint8ClampedArray;deltaRegion?:RasterRegion;seeded?:boolean;compactReplies?:boolean;blendSample?:BlendSampleSource;reuseSurfaces?:boolean;stroke?:Stroke;pointDelta?:Point[];resetPoints?:boolean;reuseBitmap?:boolean;final?:boolean;priorityFinal?:boolean};
 const worker=self as unknown as {onmessage:(e:MessageEvent<Message>)=>void;postMessage:(data:unknown,transfer?:Transferable[])=>void};
@@ -32,6 +33,48 @@ let blankOil=false,blankOilCpu=false;
 let blankOilPatch:OffscreenCanvas|undefined;
 let oilPreviewKey:string|undefined,oilPreviewRegion:RasterRegion|undefined;
 let oilPreviewDelivery:Promise<void>|undefined;
+// v0.5.292: pen oil strokes load pickup paint. That layer depends only on the
+// stroke and the unchanged base, so a helper worker builds it while this
+// worker renders the stroke. Any failure falls back to the inline path.
+type PickupReply={serial:number;image?:ImageBitmap;missing?:boolean;error?:string};
+let pickupWorker:Worker|undefined,pickupFailed=false,pickupSerial=0,pickupPlaneKey=0;
+let pickupPlane:{token:number;base:HTMLCanvasElement;key:number;posted:boolean}|undefined;
+const pickupWaiting=new Map<number,(reply:PickupReply|undefined)=>void>();
+let oilPickupBusy:Promise<void>|undefined;
+function pickupHelper(){
+ if(pickupFailed)return undefined;
+ if(pickupWorker)return pickupWorker;
+ try{
+  const w=new Worker(new URL('./oilPickup.worker.ts',import.meta.url),{type:'module'});
+  w.onmessage=({data}:MessageEvent<PickupReply>)=>{const done=pickupWaiting.get(data.serial);pickupWaiting.delete(data.serial);if(data.error)pickupFailed=true;done?done(data):data.image?.close();};
+  const fail=()=>{pickupFailed=true;pickupWorker=undefined;for(const done of pickupWaiting.values())done(undefined);pickupWaiting.clear();};
+  w.onerror=e=>{e.preventDefault();fail();};w.onmessageerror=fail;
+  return pickupWorker=w;
+ }catch{pickupFailed=true;return undefined;}
+}
+async function requestPickup(s:Stroke,box:RasterRegion,base:HTMLCanvasElement,readFrequently:boolean):Promise<{base:HTMLCanvasElement;image?:ImageBitmap}|undefined>{
+ const helper=pickupHelper();if(!helper)return undefined;
+ if(!pickupPlane||pickupPlane.token!==token||pickupPlane.base!==base){
+  // Copy the unchanged base to the helper in the background. Until it has
+  // arrived this worker draws the pickup inline, so the first dab never waits.
+  const sent={token,base,key:++pickupPlaneKey,posted:false};pickupPlane=sent;
+  createImageBitmap(base as unknown as OffscreenCanvas).then(plane=>{
+   if(pickupPlane!==sent||!pickupWorker){plane.close();return;}
+   pickupWorker.postMessage({serial:0,planeKey:sent.key,plane,readFrequently},[plane]);sent.posted=true;
+  },()=>{if(pickupPlane===sent)pickupPlane=undefined;});
+  return undefined;
+ }
+ if(!pickupPlane.posted)return undefined;
+ const serial=++pickupSerial;
+ const reply=await new Promise<PickupReply|undefined>(resolve=>{
+  // A helper that stops answering must never stall painting.
+  const timer=setTimeout(()=>{if(pickupWaiting.delete(serial)){pickupFailed=true;resolve(undefined);}},1500);
+  pickupWaiting.set(serial,reply=>{clearTimeout(timer);resolve(reply);});
+  helper.postMessage({serial,planeKey:pickupPlane!.key,readFrequently,stroke:s,box});
+ });
+ if(!reply||reply.missing||reply.error){reply?.image?.close();if(reply?.missing)pickupPlane=undefined;return undefined;}
+ return {base,image:reply.image};
+}
 let oilPigment:HTMLCanvasElement|undefined,oilHeight:HTMLCanvasElement|undefined;
 let retainedOil:{key:string;layer:Layer;project:Project;renderer:LayerRenderer}|undefined;
 let compactReplies=false,lastPixels:Uint8ClampedArray|undefined;
@@ -67,7 +110,19 @@ function mixPreviewGeometryStroke(stroke:Stroke):Stroke{
  return kept.length===source.length?stroke:{...stroke,points:kept};
 }
 
+// Test builds name the worker to compare each parallel pickup with the inline path.
+const verifyOilPickup=(self as unknown as {name?:string}).name==='oil-pickup-verify';
+function verifyParallelPickup(tc:CanvasRenderingContext2D,surface:HTMLCanvasElement,s:Stroke,footprint:RasterRegion,bc:HTMLCanvasElement,geometry:ReturnType<typeof finalGeometry>){
+ const full=new OffscreenCanvas(tc.canvas.width,tc.canvas.height),fc=full.getContext('2d',{willReadFrequently:true})! as unknown as CanvasRenderingContext2D;
+ const {x,y,width,height}=footprint;
+ fc.drawImage(bc,x,y,width,height,x,y,width,height);
+ compositePaintStroke(fc,surface,s,0,0,footprint,bc,oilPigment,oilHeight,false,geometry);
+ const a=fc.getImageData(x,y,width,height).data,b=tc.getImageData(x,y,width,height).data;
+ let diff=0;for(let i=0;i<a.length;i++)if(a[i]!==b[i])diff++;
+ console.log('WT OILPICKUP '+JSON.stringify({diff,bytes:a.length}));
+}
 worker.onmessage=async({data:j})=>{
+ while(oilPickupBusy)await oilPickupBusy;
  let pendingBitmaps:ImageBitmap[]=[];
  try{
   if(j.kind==='warm-oil'||j.kind==='begin')setCurrentOilCpu(j.currentOilCpu===true);
@@ -234,11 +289,21 @@ worker.onmessage=async({data:j})=>{
     else nativeMask=surface;
    }
    const mask=surface.getContext('2d',{willReadFrequently:cpuOil})! as unknown as CanvasRenderingContext2D;
-   mask.clearRect(r.x,r.y,r.width,r.height);
-   drawStroke(mask,s,'final',geometry,false,true,false,(s.impastoVersion??0)>=24?oilHeight:undefined);
-   tc.clearRect(r.x,r.y,r.width,r.height);
-   tc.drawImage(bc,r.x,r.y,r.width,r.height,r.x,r.y,r.width,r.height);
-   compositePaintStroke(tc,surface as unknown as HTMLCanvasElement,s,0,0,footprint,bc,oilPigment,oilHeight,false,geometry);
+   const pickupBase=oilPigment??bc;
+   const parallel=cpuOil&&oilUsesPressureLoad(s)&&footprint.width>0&&footprint.height>0?
+    requestPickup(structuredClone(s),footprint,pickupBase,oilPigment?true:surfaceMode!==false):undefined;
+   let release:(()=>void)|undefined;
+   if(parallel)oilPickupBusy=new Promise<void>(resolve=>release=resolve);
+   let pickup:{base:HTMLCanvasElement;image?:ImageBitmap}|undefined;
+   try{
+    mask.clearRect(r.x,r.y,r.width,r.height);
+    drawStroke(mask,s,'final',geometry,false,true,false,(s.impastoVersion??0)>=24?oilHeight:undefined);
+    pickup=parallel?await parallel:undefined;
+    tc.clearRect(r.x,r.y,r.width,r.height);
+    tc.drawImage(bc,r.x,r.y,r.width,r.height,r.x,r.y,r.width,r.height);
+    compositePaintStroke(tc,surface as unknown as HTMLCanvasElement,s,0,0,footprint,bc,oilPigment,oilHeight,false,geometry,pickup);
+    if(verifyOilPickup&&pickup)verifyParallelPickup(tc,surface as unknown as HTMLCanvasElement,s,footprint,bc,geometry);
+   }finally{pickup?.image?.close();if(parallel){oilPickupBusy=undefined;release!();}}
   }else if(!!s.nativeMixVersion||(s.paintTipVersion===2||s.dryBristleVersion===3)&&s.brushTip!=='color-blender'){
    if(!nativeMask||nativeMask.width!==target.width||nativeMask.height!==target.height){nativeMask=new OffscreenCanvas(target.width,target.height);nativeStrokeRaster??=new LiveStrokeRaster();}
    // Rebuild the canonical final mask, but retain carried pigment: contacts
