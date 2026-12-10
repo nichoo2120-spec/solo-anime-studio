@@ -162,6 +162,20 @@ function oilPickupDabs(s:Stroke,dabs:StampDab[],wet:number){
  const transfer=(s.impastoVersion??0)>=11?.82+.17*wet:(s.impastoVersion??0)>=9?.68+.30*wet:.62+.36*wet;
  return dabs.map(d=>({...d,level:d.level*oilDabCoverage((1-(d.paintLoad??1))*transfer,s.tipSpacing??.055)}));
 }
+// Opaque gray mask -> white with alpha = gray. Same bytes as the per-channel
+// loop; one 32-bit write per pixel on little-endian machines.
+const littleEndian=new Uint8Array(new Uint32Array([1]).buffer)[0]===1;
+function grayToWhiteAlpha(data:Uint8ClampedArray){
+ if(littleEndian&&data.byteOffset%4===0){
+  const words=new Uint32Array(data.buffer,data.byteOffset,data.length>>2);
+  for(let i=0;i<words.length;i++)words[i]=((words[i]&255)<<24|0xffffff)>>>0;
+  return;
+ }
+ for(let i=0;i<data.length;i+=4){
+  data[i+3]=data[i];
+  data[i]=data[i+1]=data[i+2]=255;
+ }
+}
 const liftNibs=new WeakMap<HTMLCanvasElement,Map<number,HTMLCanvasElement>>();
 function drawOilPickupMask(mask:CanvasRenderingContext2D,s:Stroke,dabs:StampDab[],x:number,y:number,pixelsOnly=false){
  const {width,height}=mask.canvas;
@@ -201,10 +215,7 @@ function drawOilPickupMask(mask:CanvasRenderingContext2D,s:Stroke,dabs:StampDab[
  mask.globalAlpha=1;
  mask.globalCompositeOperation='source-over';
  const pixels=mask.getImageData(0,0,width,height);
- for(let i=0;i<pixels.data.length;i+=4){
-  pixels.data[i+3]=pixels.data[i];
-  pixels.data[i]=pixels.data[i+1]=pixels.data[i+2]=255;
- }
+ grayToWhiteAlpha(pixels.data);
  if(!pixelsOnly)mask.putImageData(pixels,0,0);
  return pixels;
 }

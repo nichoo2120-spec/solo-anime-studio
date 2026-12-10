@@ -21,7 +21,7 @@ export const workerBlendEligible=(s:Pick<Stroke,'tool'|'coloringEngine'|'colorin
 export type NativeMixSeed={mask:HTMLCanvasElement;paint:HTMLCanvasElement;box:{x:number;y:number;w:number;h:number};tiles:Map<string,{x:number;y:number;w:number;h:number}>};
 export type BlendBaseline={pixels:Uint8ClampedArray;region:RasterRegion;seed?:NativeMixSeed};
 export type BlendDelta={mask:HTMLCanvasElement;patch:HTMLCanvasElement;tiles:Map<string,{x:number;y:number;w:number;h:number}>;revision:number;final?:boolean;group?:BlendBaseline;support?:RasterRegion;dirty?:RasterRegion;box?:{x:number;y:number;w:number;h:number}};
-type Reply={oilPixels?:ImageData;unchanged?:true;maskData?:Uint8ClampedArray;paintData?:Uint8ClampedArray;token:number;serial:number;deltaMask?:ImageBitmap;deltaPaint?:ImageBitmap;tiles?:{x:number;y:number;w:number;h:number}[];support?:RasterRegion;bitmap?:ImageBitmap;region?:RasterRegion;final?:boolean;error?:string};
+type Reply={oilWarmFailed?:true;oilPixels?:ImageData;unchanged?:true;maskData?:Uint8ClampedArray;paintData?:Uint8ClampedArray;token:number;serial:number;deltaMask?:ImageBitmap;deltaPaint?:ImageBitmap;tiles?:{x:number;y:number;w:number;h:number}[];support?:RasterRegion;bitmap?:ImageBitmap;region?:RasterRegion;final?:boolean;error?:string};
 type Job={token:number;id:string;ownershipBase?:BlendBaseline;source:HTMLCanvasElement;signature:string;blankOil:boolean;ready:boolean;inFlight:boolean;finalSerial?:number;pendingOilPatch?:{bitmap?:ImageBitmap;oilPixels?:ImageData;region:RasterRegion};queued?:{stroke:Stroke;final:boolean};geometry?:unknown;pointsRef?:Point[];pointCount:number;bitmapSent?:boolean;lastPoint?:Point;oilTip?:OilTipPreview;oilNib?:boolean;oilSamples?:number;oilFinal?:Stroke;sentOilPoints?:string;shownOilPoints?:string;initialOilBounds?:RasterRegion;initialOilContact?:HTMLCanvasElement;settleOilOnReply?:boolean;resolve?:(surface:HTMLCanvasElement|undefined)=>void;timer?:ReturnType<typeof setTimeout>};
 
 /** Keep the existing browser Canvas pigment calculations off the input thread.
@@ -52,6 +52,25 @@ export class LiveBlendWorker{
   this.worker?.postMessage({kind:'warm-oil',currentOilCpu:(impastoVersion??0)>=26&&oilHardwareUnavailable(),oilControls:{impastoVersion,oilTip,oilSoftness,oilBristles}});
   if((impastoVersion??0)>=24&&this.worker){this.nib.warm(controls);this.queuedNib.warm(controls);}
  }
+ /** v0.5.293: replay a layer's oil material in the worker while no stroke is
+  * running, using the same history rules as a stroke begin, so pen-down does
+  * not wait for it. The worker keeps comparing operations by identity, so any
+  * edit, undo or layer switch is replayed exactly as it would be at begin. */
+ warmOilHistory(layer:Layer,project:Project,pickup:boolean){
+  if(!this.worker||this.failed||this.job||!layer.operations.length)return false;
+  if(!layer.operations.every(op=>op.kind==='stroke'&&(op.impastoVersion??0)>=24&&!op.brushBlendVersion&&!op.silkBlendVersion&&!op.inShot&&!op.inPreviousStage))return false;
+  const operations=layer.operations,key=JSON.stringify([project.id,layer.id,project.width,project.height]);
+  const previous=this.oilHistory?.key===key?this.oilHistory.operations:undefined;
+  let retain=0;
+  if(previous)while(retain<operations.length&&operations[retain]===previous[retain])retain++;
+  const warmed=this.oilWarm?.key===key&&this.oilWarm.operations===operations&&(this.oilWarm.pickup||!pickup);
+  if(warmed&&previous===operations)return false;
+  this.worker.postMessage({kind:'oil-warm-history',width:project.width,height:project.height,oilHistory:{key,retain,operations:operations.slice(retain),pickup}});
+  this.oilHistory={key,operations};this.oilWarm={key,operations,pickup};
+  return true;
+ }
+ private oilWarm?:{key:string;operations:Operation[];pickup:boolean};
+ get busy(){return !!this.job;}
  available(){return !!this.worker&&!this.failed;}
  private fail(){this.failures++;this.retryAfter=performance.now()+(this.failures>=2?30_000:0);this.failed=true;this.worker?.terminate();this.worker=undefined;this.cancel();this.request();}
  /** A hung worker must not disable Mix for the remainder of the application.
@@ -325,6 +344,7 @@ export class LiveBlendWorker{
   }
  }
  private receive(reply:Reply){
+  if(reply.oilWarmFailed){this.oilHistory=undefined;return;}
   const j=this.job;
   if(!j||reply.token!==j.token){
    reply.bitmap?.close();reply.deltaMask?.close();reply.deltaPaint?.close();return;

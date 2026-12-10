@@ -22,7 +22,7 @@ import {resetDryBristleV3MixModel} from './dryBristleV3';
 import type {RasterRegion} from './liveRaster';
 import {oilUsesPressureLoad} from '../core/impasto';
 Object.defineProperty(globalThis,'document',{value:{createElement:(tag:string)=>{if(tag!=='canvas')throw Error('Unsupported worker element');return new OffscreenCanvas(1,1);}}});
-type Message={kind:'begin'|'update'|'cancel'|'warm-oil';currentOilCpu?:boolean;oilControls?:ImpastoControls;token:number;serial:number;width:number;height:number;base?:ImageBitmap;blankOil?:boolean;oilPigment?:ImageBitmap;oilHeight?:ImageBitmap;oilFloat?:OilHeightTileData;oilHistory?:OilLayerHistory;readFrequently?:boolean;nativeDelta?:boolean;basePixels?:Uint8ClampedArray;deltaPixels?:Uint8ClampedArray;deltaRegion?:RasterRegion;seeded?:boolean;compactReplies?:boolean;blendSample?:BlendSampleSource;reuseSurfaces?:boolean;stroke?:Stroke;pointDelta?:Point[];resetPoints?:boolean;reuseBitmap?:boolean;final?:boolean;priorityFinal?:boolean};
+type Message={kind:'begin'|'update'|'cancel'|'warm-oil'|'oil-warm-history';currentOilCpu?:boolean;oilControls?:ImpastoControls;token:number;serial:number;width:number;height:number;base?:ImageBitmap;blankOil?:boolean;oilPigment?:ImageBitmap;oilHeight?:ImageBitmap;oilFloat?:OilHeightTileData;oilHistory?:OilLayerHistory;readFrequently?:boolean;nativeDelta?:boolean;basePixels?:Uint8ClampedArray;deltaPixels?:Uint8ClampedArray;deltaRegion?:RasterRegion;seeded?:boolean;compactReplies?:boolean;blendSample?:BlendSampleSource;reuseSurfaces?:boolean;stroke?:Stroke;pointDelta?:Point[];resetPoints?:boolean;reuseBitmap?:boolean;final?:boolean;priorityFinal?:boolean};
 const worker=self as unknown as {onmessage:(e:MessageEvent<Message>)=>void;postMessage:(data:unknown,transfer?:Transferable[])=>void};
 let surfaceMode:boolean|undefined;
 let token=0,base:OffscreenCanvas|undefined,target:OffscreenCanvas|undefined,region:RasterRegion|undefined;
@@ -121,10 +121,47 @@ function verifyParallelPickup(tc:CanvasRenderingContext2D,surface:HTMLCanvasElem
  let diff=0;for(let i=0;i<a.length;i++)if(a[i]!==b[i])diff++;
  console.log('WT OILPICKUP '+JSON.stringify({diff,bytes:a.length}));
 }
+function applyOilHistory(width:number,height:number,history:OilLayerHistory){
+ const {key,retain,operations}=history;
+ if(retainedOil?.key!==key){
+  retainedOil?.renderer.clear();
+  const project=newProject('Oil paint',width,height);
+  retainedOil={key,project,layer:project.layers[0],renderer:new LayerRenderer(false)};
+ }
+ const {layer:previous}=retainedOil;
+ if(retain>previous.operations.length)throw Error('Oil material history prefix unavailable');
+ retainedOil.layer={...previous,operations:[...previous.operations.slice(0,retain),...operations]};
+ return retainedOil;
+}
+// Checks that material warmed ahead of pen-down equals a fresh replay.
+function verifyRetainedOil(layer:Layer,project:Project,pickup:boolean){
+ const fresh=new LayerRenderer(false),retained=retainedOil!.renderer;
+ const planes:[string,HTMLCanvasElement|undefined,HTMLCanvasElement|undefined][]=[['height',retained.getImpastoHeight(layer,project),fresh.getImpastoHeight(layer,project)]];
+ if(pickup)planes.push(['pigment',retained.getOilPigment(layer,project),fresh.getOilPigment(layer,project)]);
+ for(const [name,a,b] of planes){
+  if(!a||!b){console.log('WT OILWARM '+JSON.stringify({name,missing:true}));continue;}
+  const read=(c:HTMLCanvasElement)=>c.getContext('2d',{willReadFrequently:true})!.getImageData(0,0,c.width,c.height).data;
+  const x=read(a),y=read(b);let diff=0;for(let i=0;i<x.length;i++)if(x[i]!==y[i])diff++;
+  console.log('WT OILWARM '+JSON.stringify({name,diff,ops:layer.operations.length}));
+ }
+ fresh.clear();
+}
 worker.onmessage=async({data:j})=>{
  while(oilPickupBusy)await oilPickupBusy;
  let pendingBitmaps:ImageBitmap[]=[];
  try{
+  // v0.5.293: replay the layer's oil material while the pen is up, so the
+  // next pen-down finds the pigment and height planes ready.
+  if(j.kind==='oil-warm-history'){
+   if(j.oilHistory){
+    try{
+     const {layer,project,renderer}=applyOilHistory(j.width,j.height,j.oilHistory);
+     if(j.oilHistory.pickup)renderer.getOilPigment(layer,project);
+     renderer.getImpastoHeight(layer,project);
+    }catch{retainedOil?.renderer.clear();retainedOil=undefined;worker.postMessage({oilWarmFailed:true});}
+   }
+   return;
+  }
   if(j.kind==='warm-oil'||j.kind==='begin')setCurrentOilCpu(j.currentOilCpu===true);
   if(j.kind==='warm-oil'){
    if(j.oilControls){
@@ -163,18 +200,10 @@ worker.onmessage=async({data:j})=>{
    oilPigment=oilPlane(j.oilPigment);oilHeight=oilPlane(j.oilHeight);
    if(oilHeight&&j.oilFloat)setOilHeightTiles(oilHeight,new OilHeightTiles(j.oilFloat));
    if(j.oilHistory){
-    const {key,retain,operations,pickup}=j.oilHistory;
-    if(retainedOil?.key!==key){
-     retainedOil?.renderer.clear();
-     const project=newProject('Oil paint',j.width,j.height);
-     retainedOil={key,project,layer:project.layers[0],renderer:new LayerRenderer(false)};
-    }
-    const {layer:previous,project,renderer}=retainedOil;
-    if(retain>previous.operations.length)throw Error('Oil material history prefix unavailable');
-    const layer={...previous,operations:[...previous.operations.slice(0,retain),...operations]};
-    retainedOil.layer=layer;
-    if(pickup)oilPigment=renderer.getOilPigment(layer,project);
+    const {layer,project,renderer}=applyOilHistory(j.width,j.height,j.oilHistory);
+    if(j.oilHistory.pickup)oilPigment=renderer.getOilPigment(layer,project);
     oilHeight=renderer.getImpastoHeight(layer,project);
+    if(verifyOilPickup)verifyRetainedOil(layer,project,j.oilHistory.pickup);
    }
    if(j.nativeDelta){deltaRead=new OffscreenCanvas(j.basePixels?1:j.width,j.basePixels?1:j.height);const read=deltaRead.getContext('2d',{willReadFrequently:true})!;if(j.deltaPixels||j.basePixels)deltaBase=j.deltaPixels??j.basePixels;else{read.drawImage(base,0,0);deltaBase=read.getImageData(0,0,j.width,j.height).data;deltaRead.width=deltaRead.height=1;}deltaMask=new OffscreenCanvas(1,1);deltaPaint=new OffscreenCanvas(1,1);}
    return;
