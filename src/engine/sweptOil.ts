@@ -42,8 +42,9 @@ export class SweptOil {
 
  /** A dry brush leaves less covered paper. Each tuft keeps its pigment
   * color, and pressure determines which tufts reach the canvas. */
- dryLanes(){
-  if(this.sections.every(section=>section.load>=.96))return undefined;
+ dryLanes(wholeStrokeDry?:boolean){
+  // A provisional partial stroke passes the whole stroke's state (v0.5.290).
+  if(wholeStrokeDry===false||wholeStrokeDry===undefined&&this.sections.every(section=>section.load>=.96))return undefined;
   const lanes=Math.min(29,Math.max(10,Math.round(this.width*.5)));
   const spacing=1.60/lanes,last=this.sections.length-1,path=new Path2D();
   for(let lane=0;lane<lanes;lane++){

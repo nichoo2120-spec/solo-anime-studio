@@ -891,7 +891,7 @@ export class StudioEngine {
     ctx.globalAlpha=1;paintVectorLayer(ctx,displayed);
    }else{ctx.drawImage(this.renderer.getDisplay(displayed,p),0,0);}continue;}
    if((cachedDrawing||warmDrawing)&&this.drawingFrames.paintInk(ctx,l))continue;
-   if(this.renderer.hasPendingLayerResult()&&(this.renderer.pendingLayerInput(displayed,p)||denseStroke&&workerBlendEligible(denseStroke)&&l.id===this.strokeTarget?.layer&&!this.strokeMirror)){if(!this.renderer.pendingLayerInput(displayed,p)?.oil&&!(denseStroke&&workerOilEligible(denseStroke))&&this.inkDisplay.paintPendingNative(ctx,displayed,p,this.renderer))continue;ctx.globalAlpha=l.opacity;ctx.drawImage(this.renderer.getDisplay(displayed,p),0,0);continue;}
+   if(this.renderer.hasPendingLayerResult()&&(this.renderer.pendingLayerInput(displayed,p)||denseStroke&&workerBlendEligible(denseStroke)&&l.id===this.strokeTarget?.layer&&!this.strokeMirror)){if(!this.renderer.pendingLayerInput(displayed,p)?.oil&&!(denseStroke&&workerOilEligible(denseStroke))&&this.inkDisplay.paintPendingNative(ctx,displayed,p,this.renderer))continue;ctx.globalAlpha=l.opacity;ctx.drawImage(this.renderer.getDisplay(displayed,p),0,0);const pendingOil=this.finalBlendResult?.stroke;if(pendingOil&&workerOilEligible(pendingOil)&&l.id===this.strokeTarget?.layer)this.blendWorker.drawOilNib(ctx,pendingOil);continue;}
    if(denseStroke&&workerBlendEligible(denseStroke)&&l.id===this.strokeTarget?.layer&&!this.strokeMirror)this.inkDisplay.finishNativePreview(ctx,displayed,p,this.renderer);
    if(!(denseStroke&&l.id===this.strokeTarget?.layer&&this.initialPressurePending&&denseStroke.points.length===1)&&!this.mirrorDrawing.enabled&&(selectionStable||!displayed.operations.some(o=>selectedStrokeIds.has(o.id)))&&!(l.id===p.activeLayerId&&this.selection.length&&!selectionStable)&&this.inkDisplay.paint(ctx,displayed,p,denseStroke&&l.id===this.strokeTarget?.layer?denseStroke:undefined,denseStroke&&l.id===this.strokeTarget?.layer?this.liveGeometry:undefined,this.renderer,dirtyFrame)){if(cachedDrawing||warmDrawing)this.drawingFrames.rememberInk(l.id,this.inkDisplay.cachedSurface(l.id));continue;}
    let c=this.renderer.getDisplay(displayed,p);
@@ -928,7 +928,7 @@ export class StudioEngine {
     this.previewFootprint=bounds;
     c=preview;}
    if(denseStroke&&l.id===this.strokeTarget?.layer&&!this.strokeMirror&&!(workerPreview&&workerOilEligible(denseStroke))&&(!dirtyFrame||dirtyFrame.width>0&&dirtyFrame.height>0)&&this.inkDisplay.paintNativePreview(ctx,displayed,p,this.renderer,denseStroke,c,this.liveGeometry,workerPreview?this.blendWorker.deltaFor(denseStroke):undefined,true,workerPreview?undefined:this.scratch))continue;
-   const presentStart=blendTiming.start();ctx.globalAlpha=l.opacity;ctx.drawImage(c,0,0);blendTiming.end('present',presentStart);blendTiming.finish();
+   const presentStart=blendTiming.start();ctx.globalAlpha=l.opacity;ctx.drawImage(c,0,0);if(workerPreview&&denseStroke&&workerOilEligible(denseStroke))this.blendWorker.drawOilNib(ctx,denseStroke);blendTiming.end('present',presentStart);blendTiming.finish();
   }if(snapshotPending&&snapshotPassed){this.editingSnapshot.capture(ctx,snapshotKey!);snapshotPending=false;}
   // Animation can change cels again before a navigation preview is useful.
   // Build it when the animator actually pans or zooms instead.

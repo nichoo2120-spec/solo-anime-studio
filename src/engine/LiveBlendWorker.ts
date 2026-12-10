@@ -2,6 +2,7 @@ import type {ImpastoControls} from '../core/impasto';
 import {oilHeightTiles} from './oilHeightTiles';
 import {oilHardwareUnavailable} from './oilLightV24';
 import {OilTipPreview} from './OilTipPreview';
+import {OilNibOverlay} from './OilNibOverlay';
 import {drawStroke} from './renderer';
 import {compositePaintStroke,strokeRasterBounds} from './paintCompositing';
 import {mixerGpuAvailable} from './gpuMixer';
@@ -21,7 +22,7 @@ export type NativeMixSeed={mask:HTMLCanvasElement;paint:HTMLCanvasElement;box:{x
 export type BlendBaseline={pixels:Uint8ClampedArray;region:RasterRegion;seed?:NativeMixSeed};
 export type BlendDelta={mask:HTMLCanvasElement;patch:HTMLCanvasElement;tiles:Map<string,{x:number;y:number;w:number;h:number}>;revision:number;final?:boolean;group?:BlendBaseline;support?:RasterRegion;dirty?:RasterRegion;box?:{x:number;y:number;w:number;h:number}};
 type Reply={oilPixels?:ImageData;unchanged?:true;maskData?:Uint8ClampedArray;paintData?:Uint8ClampedArray;token:number;serial:number;deltaMask?:ImageBitmap;deltaPaint?:ImageBitmap;tiles?:{x:number;y:number;w:number;h:number}[];support?:RasterRegion;bitmap?:ImageBitmap;region?:RasterRegion;final?:boolean;error?:string};
-type Job={token:number;id:string;ownershipBase?:BlendBaseline;source:HTMLCanvasElement;signature:string;blankOil:boolean;ready:boolean;inFlight:boolean;finalSerial?:number;pendingOilPatch?:{bitmap?:ImageBitmap;oilPixels?:ImageData;region:RasterRegion};queued?:{stroke:Stroke;final:boolean};geometry?:unknown;pointsRef?:Point[];pointCount:number;bitmapSent?:boolean;lastPoint?:Point;oilTip?:OilTipPreview;oilSamples?:number;oilFinal?:Stroke;sentOilPoints?:string;shownOilPoints?:string;initialOilBounds?:RasterRegion;initialOilContact?:HTMLCanvasElement;settleOilOnReply?:boolean;resolve?:(surface:HTMLCanvasElement|undefined)=>void;timer?:ReturnType<typeof setTimeout>};
+type Job={token:number;id:string;ownershipBase?:BlendBaseline;source:HTMLCanvasElement;signature:string;blankOil:boolean;ready:boolean;inFlight:boolean;finalSerial?:number;pendingOilPatch?:{bitmap?:ImageBitmap;oilPixels?:ImageData;region:RasterRegion};queued?:{stroke:Stroke;final:boolean};geometry?:unknown;pointsRef?:Point[];pointCount:number;bitmapSent?:boolean;lastPoint?:Point;oilTip?:OilTipPreview;oilNib?:boolean;oilSamples?:number;oilFinal?:Stroke;sentOilPoints?:string;shownOilPoints?:string;initialOilBounds?:RasterRegion;initialOilContact?:HTMLCanvasElement;settleOilOnReply?:boolean;resolve?:(surface:HTMLCanvasElement|undefined)=>void;timer?:ReturnType<typeof setTimeout>};
 
 /** Keep the existing browser Canvas pigment calculations off the input thread.
  * One update is in flight; newer input coalesces instead of building a backlog.
@@ -30,13 +31,15 @@ export class LiveBlendWorker{
  private worker?:Worker;private job?:Job;private token=0;private serial=0;private failed=false;private failures=0;private retryAfter=0;
  private surface=canvas(1,1);private surfaceReadback=false;
  private mixerPreview?:MixerPreview;
+ /** v0.5.290: provisional paint under the pen while a long exact oil render catches up. */
+ private readonly nib:OilNibOverlay;
  private oilHistory?:{key:string;operations:Operation[]};
  private emptyOilHeight?:HTMLCanvasElement;
  get presentedMixerSamples(){return this.mixerPreview?.presentedSamples??0;}
  private dirty?:RasterRegion;private delta?:BlendDelta;
  /** v0.5.240 Blend mode "All layers": page snapshot taken at pen-down. */
  blendSample?:BlendSampleSource;
- constructor(private readonly request:()=>void){}
+ constructor(private readonly request:()=>void){this.nib=new OilNibOverlay(request);}
  warm(){
   if(this.worker||this.failed||typeof Worker==='undefined'||typeof OffscreenCanvas==='undefined'||typeof createImageBitmap==='undefined')return;
   try{const w=this.worker=new Worker(new URL('./liveBlend.worker.ts',import.meta.url),{type:'module'});w.onmessage=e=>this.receive(e.data);w.onerror=e=>{e.preventDefault();this.fail();};w.onmessageerror=()=>this.fail();}catch{this.fail();}
@@ -44,6 +47,7 @@ export class LiveBlendWorker{
  warmOil(controls:ImpastoControls){
   const {impastoVersion,oilTip,oilSoftness,oilBristles}=controls;
   this.worker?.postMessage({kind:'warm-oil',currentOilCpu:(impastoVersion??0)>=26&&oilHardwareUnavailable(),oilControls:{impastoVersion,oilTip,oilSoftness,oilBristles}});
+  if((impastoVersion??0)>=24&&this.worker)this.nib.warm(controls);
  }
  available(){return !!this.worker&&!this.failed;}
  private fail(){this.failures++;this.retryAfter=performance.now()+(this.failures>=2?30_000:0);this.failed=true;this.worker?.terminate();this.worker=undefined;this.cancel();this.request();}
@@ -56,9 +60,11 @@ export class LiveBlendWorker{
   return job?.id===s.id&&job.initialOilContact&&job.initialOilBounds
    ?{canvas:job.initialOilContact,bounds:job.initialOilBounds}:undefined;
  }
+ /** Draw the provisional oil nib for this stroke over its layer, if one is showing. */
+ drawOilNib(ctx:CanvasRenderingContext2D,s:Stroke){if(this.job?.oilNib&&this.job.id===s.id)this.nib.draw(ctx);}
  deltaFor(s:Stroke){return this.job?.id===s.id?this.delta:undefined;}
- cancel(reuseSurfaces=false){if(!reuseSurfaces)this.oilHistory=undefined;if(this.delta){this.delta.mask.width=this.delta.mask.height=this.delta.patch.width=this.delta.patch.height=0;this.delta=undefined;}const j=this.job;if(j){if(j.timer)clearTimeout(j.timer);j.pendingOilPatch?.bitmap?.close();j.resolve?.(undefined);}this.job=undefined;this.mixerPreview=undefined;this.dirty=undefined;this.token++;this.worker?.postMessage({kind:'cancel',token:this.token,reuseSurfaces});this.surface.width=this.surface.height=0;}
- dispose(){this.cancel();this.worker?.terminate();this.worker=undefined;}
+ cancel(reuseSurfaces=false){if(!reuseSurfaces)this.oilHistory=undefined;if(this.delta){this.delta.mask.width=this.delta.mask.height=this.delta.patch.width=this.delta.patch.height=0;this.delta=undefined;}const j=this.job;if(j){if(j.timer)clearTimeout(j.timer);j.pendingOilPatch?.bitmap?.close();if(j.oilNib)this.nib.reset();j.resolve?.(undefined);}this.job=undefined;this.mixerPreview=undefined;this.dirty=undefined;this.token++;this.worker?.postMessage({kind:'cancel',token:this.token,reuseSurfaces});this.surface.width=this.surface.height=0;}
+ dispose(){this.cancel();this.nib.dispose();this.worker?.terminate();this.worker=undefined;}
  matches(s:Stroke,source:HTMLCanvasElement){return !!this.job&&this.job.id===s.id&&this.job.source===source&&!this.failed;}
  takeRegion(s:Stroke){if(this.job?.id!==s.id)return undefined;const r=this.dirty??{x:0,y:0,width:0,height:0};this.dirty=undefined;
   const tip=this.updateOilTip(s)??this.mixerPreview?.bounds(s);if(!tip)return r;if(!r.width)return tip;
@@ -108,6 +114,7 @@ export class LiveBlendWorker{
    }else if(!blankOil)display.drawImage(source,0,0);
    if(oil){
     if((s.impastoVersion??0)>=19&&(s.impastoVersion??0)<24)j.oilTip=new OilTipPreview();
+    else if((s.impastoVersion??0)>=24&&!s.transform&&!s.perspective){j.oilNib=true;this.nib.reset();}
     let history:OilLayerHistory|undefined;
     if((s.impastoVersion??0)>=25&&!blankOil&&oilLayer&&oilLayer.layer.operations.every(op=>
      op.kind==='stroke'&&(op.impastoVersion??0)>=24&&!op.brushBlendVersion&&!op.silkBlendVersion&&!op.inShot&&!op.inPreviousStage
@@ -191,10 +198,12 @@ export class LiveBlendWorker{
  submit(s:Stroke,geometry:unknown){
   const j=this.job;
   if(!j||j.id!==s.id||this.mixerPreview||j.geometry===geometry)return;
+  if(j.oilNib)this.nib.want(s,j.oilSamples??0,j.source.width,j.source.height);
   j.geometry=geometry;j.queued={stroke:s,final:false};this.flush(j);
  }
  private updateOilTip(s:Stroke){
   const j=this.job;
+  if(j?.oilNib&&j.id===s.id)return this.nib.update(s,j.oilSamples??0,j.source.width,j.source.height);
   return j?.oilTip?.update(this.surface,j.source,s,j.oilSamples??0);
  }
  private paintMixer(s:Stroke,source:HTMLCanvasElement){
@@ -271,6 +280,7 @@ export class LiveBlendWorker{
 }
  private resolveFinal(j:Job){
   this.failures=0;
+  if(j.oilNib){const old=this.nib.reset();if(old)this.request();}
   const result=this.surface;
   j.pendingOilPatch?.bitmap?.close();
   this.surface=canvas(1,1);this.job=undefined;j.resolve?.(result);
@@ -323,7 +333,7 @@ export class LiveBlendWorker{
   }
   if(reply.error||(!reply.bitmap&&!reply.oilPixels)||!reply.region){reply.bitmap?.close();reply.deltaMask?.close();reply.deltaPaint?.close();this.fail();return;}
   const restored=j.oilTip?.restore(this.surface)??this.clearInitialOilContact(j);
-  if(j.oilTip)j.oilSamples=j.pointCount;
+  if(j.oilTip||j.oilNib)j.oilSamples=j.pointCount;
   const r=reply.region;let displayRegion=r;
   if(restored){
    const x=Math.min(r.x,restored.x),y=Math.min(r.y,restored.y);

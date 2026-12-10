@@ -356,6 +356,18 @@ function oilDabBounds(s:Stroke,dabs:StampDab[],width:number,height:number,reach=
 }
 /** Draw the whole stamp stroke (colour with coverage alpha) onto ctx. */
 export type StampPlan={samples:PaintSamples;dabs:StampDab[];dual:StampDab[]};
+/** v0.5.290 provisional oil nib only. The nib worker paints the newest part of
+ * a stroke; these carry the whole stroke's opacity and dry-bristle state into
+ * that partial render. Nothing else sets them, so saved strokes, previews and
+ * replays are unchanged. */
+let nibHints:{alpha:number;lanes:boolean}|undefined;
+export function setOilNibHints(hints?:{alpha:number;lanes:boolean}){nibHints=hints;}
+/** Whole-stroke values a partial provisional render needs. */
+export function oilNibHints(s:Stroke,g:ReturnType<typeof strokeGeometry>){
+ const dabs=stampPlan(s,g).dabs;
+ if(!dabs.length)return undefined;
+ return {alpha:dabs.reduce((total,d)=>total+d.level,0)/dabs.length,lanes:dabs.some(d=>(d.paintLoad??1)<.96)};
+}
 /** All dabs of a stamp stroke (main and second tip). */
 export function stampPlan(s:Stroke,g:ReturnType<typeof strokeGeometry>):StampPlan{
  const cached=(s.impastoVersion??0)>=21?sweptPlans.get(g):undefined;
@@ -422,7 +434,7 @@ export function drawStampStroke(ctx:CanvasRenderingContext2D,s:Stroke,g:ReturnTy
   coverage.clearRect(0,0,box.width,box.height);
   coverage.fill(swept.footprint());
   swept.chipEnds(coverage);
-  const lanes=dryBristles?swept.dryLanes():undefined;
+  const lanes=dryBristles?swept.dryLanes(nibHints?.lanes):undefined;
   if(lanes){
    const bristles=currentOil
     ?currentOilBristles=fit(currentOilBristles,box.width,box.height)
@@ -436,7 +448,7 @@ export function drawStampStroke(ctx:CanvasRenderingContext2D,s:Stroke,g:ReturnTy
   }
   const continuous=(s.impastoVersion??0)>=24&&!s.dbTip;
   ac.globalCompositeOperation=continuous?'source-over':'destination-in';
-  if(continuous)ac.globalAlpha=dabs.reduce((total,d)=>total+d.level,0)/dabs.length;
+  if(continuous)ac.globalAlpha=nibHints?nibHints.alpha:dabs.reduce((total,d)=>total+d.level,0)/dabs.length;
   ac.drawImage(footprint,0,0);
   ac.globalAlpha=1;
   ac.globalCompositeOperation='source-over';
