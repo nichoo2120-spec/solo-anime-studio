@@ -1,6 +1,6 @@
 import {oilWidthPressure,type ImpastoControls} from '../core/impasto';
 import {oilContact} from './oilContact';
-import {warmOilLighting} from './oilLightV24';
+import {oilHardwareUnavailable,warmOilLighting} from './oilLightV24';
 import {loadPenSettings,mapPenPressure} from '../core/penPressure';
 import {blendTiming} from './blendTiming';
 import {warmMixer} from './gpuMixer';
@@ -350,6 +350,7 @@ export class StudioEngine {
  // pen-down does not wait ~100 ms for it. Every store change (strokes, other
  // tools, undo, layer switch, load) reschedules it; the worker replays from
  // the same operation history it would use at pen-down, so pixels are identical.
+ private softwareOilContactReady=false;
  private lastOilPen=false;private oilWarmTimer?:ReturnType<typeof setTimeout>;
  private scheduleOilWarm(delay=30){
   if(this.oilWarmTimer)clearTimeout(this.oilWarmTimer);
@@ -471,6 +472,15 @@ export class StudioEngine {
    oilContact(selected,1,true);
    warmOilLighting(selected.impastoVersion);
    this.blendWorker.warmOil(selected);
+   if(!this.softwareOilContactReady&&oilHardwareUnavailable()){
+    const warm=makeCanvas(48,48),ctx=warm.getContext('2d',{willReadFrequently:true})!;
+    const contact:Stroke={...selected,...brushStrokeMetadata(selected,true),kind:'stroke',tool:'brush',
+     id:'warm-oil-contact',size:32,points:[{x:24,y:24,p:.85}]};
+    drawStroke(ctx,contact,'final',undefined,false,true);
+    ctx.getImageData(24,24,1,1);
+    warm.width=warm.height=0;
+    this.softwareOilContactReady=true;
+   }
   }
   window.requestIdleCallback(()=>{
    if(this.disposed||(this.brush.impastoVersion??0)<20||this.brush.oilSoftness!==selected.oilSoftness||

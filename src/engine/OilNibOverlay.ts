@@ -1,10 +1,11 @@
+import {oilHardwareUnavailable} from './oilLightV24';
 import type {ImpastoControls} from '../core/impasto';
 import type {Point,Stroke} from '../core/model';
 import type {RasterRegion} from './liveRaster';
 
-type Reply={serial:number;bitmap?:ImageBitmap;region?:RasterRegion;error?:string};
+type Reply={serial:number;bitmap?:ImageBitmap;pixels?:ImageData;region?:RasterRegion;error?:string};
 type Pending={serial:number;from:number;upTo:number;id:string};
-type Patch={image:ImageBitmap;region:RasterRegion;upTo:number;id:string};
+type Patch={image:ImageBitmap|HTMLCanvasElement;region:RasterRegion;upTo:number;id:string};
 
 /** Most samples the provisional nib paints. Paint further behind waits for
  * the exact worker instead of making this patch slower than a display frame. */
@@ -45,7 +46,7 @@ export class OilNibOverlay{
   }catch{this.fail();return false;}
  }
  private fail(){this.sentId=undefined;this.failed=true;this.worker?.terminate();this.worker=undefined;this.pending=undefined;this.request();}
- private close(patch?:Patch){if(patch&&patch!==this.latest&&patch!==this.shown)patch.image.close();}
+ private close(patch?:Patch){if(patch&&patch!==this.latest&&patch!==this.shown){if(patch.image instanceof HTMLCanvasElement)patch.image.width=patch.image.height=0;else patch.image.close();}}
  /** Forget the current stroke. Returns the screen region that showed a patch. */
  reset(){
   const old=this.shown?.region;
@@ -108,16 +109,23 @@ export class OilNibOverlay{
   this.sentId=s.id;this.sentPoints=points;this.sentCount=count;
   const serial=++this.serial;
   this.pending={serial,from,upTo:count,id:s.id};
-  this.worker!.postMessage({kind:'paint',serial,stroke:{...metadata,points:[]},pointDelta,reset:!append,from,width,height,join:from>0?Math.max(0,joined-from):0});
+  this.worker!.postMessage({kind:'paint',serial,cpuDisplay:(s.impastoVersion??0)>=26&&oilHardwareUnavailable(),stroke:{...metadata,points:[]},pointDelta,reset:!append,from,width,height,join:from>0?Math.max(0,joined-from):0});
  }
  private receive(reply:Reply){
   const pending=this.pending;
   if(!pending||reply.serial!==pending.serial){reply.bitmap?.close();return;}
   this.pending=undefined;
   if(reply.error){this.fail();return;}
-  if(reply.bitmap&&reply.region){
+  let image:ImageBitmap|HTMLCanvasElement|undefined=reply.bitmap;
+  if(reply.pixels&&reply.region){
+   const patch=document.createElement('canvas');
+   patch.width=reply.pixels.width;patch.height=reply.pixels.height;
+   patch.getContext('2d',{willReadFrequently:true})!.putImageData(reply.pixels,0,0);
+   image=patch;
+  }
+  if(image&&reply.region){
    const old=this.latest;
-   this.latest={image:reply.bitmap,region:reply.region,upTo:pending.upTo,id:pending.id};
+   this.latest={image,region:reply.region,upTo:pending.upTo,id:pending.id};
    this.close(old);
    this.request();
   }

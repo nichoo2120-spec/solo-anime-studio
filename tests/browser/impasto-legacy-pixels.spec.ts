@@ -5,6 +5,7 @@ test('historical oil replays byte for byte',async ({baseURL})=>{
  const browser=await chromium.launch({args:['--disable-gpu']});
  try{
  const page=await browser.newPage({baseURL});
+ await page.route(new URL('/',baseURL).href,route=>route.fulfill({contentType:'text/html',body:'<!doctype html>'}));
  await page.goto('/');
  const bytes=await page.evaluate(async ()=>{
   const load=(p:string)=>import(p);

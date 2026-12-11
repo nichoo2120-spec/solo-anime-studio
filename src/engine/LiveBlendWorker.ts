@@ -40,6 +40,7 @@ export class LiveBlendWorker{
  private releasedOil=new Map<Stroke,{project:string;layer:string;index:number;queued?:OilNibOverlay}>();
  retainOil(stroke:Stroke,project:string,layer:Layer){
   if((stroke.impastoVersion??0)<24||stroke.transform||stroke.perspective)return;
+  if(!this.job&&!this.queuedNib.holds(stroke.id))return;
   const queued=this.job?.id===stroke.id?undefined:this.queuedNib;
   if(queued)this.queuedNib=new OilNibOverlay(this.request);
   const index=layer.operations.length-1;

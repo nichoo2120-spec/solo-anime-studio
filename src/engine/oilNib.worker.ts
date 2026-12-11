@@ -16,7 +16,7 @@ Object.defineProperty(globalThis,'document',{value:{createElement:(tag:string)=>
  * preview and removes it as soon as the exact pixels catch up. Saved strokes
  * and the committed result never use these pixels. */
 type Message={kind:'warm';oilControls?:ImpastoControls}|
- {kind:'paint';serial:number;stroke:Stroke;pointDelta:Point[];reset:boolean;from:number;width:number;height:number;join:number};
+ {kind:'paint';cpuDisplay?:boolean;serial:number;stroke:Stroke;pointDelta:Point[];reset:boolean;from:number;width:number;height:number;join:number};
 const worker=self as unknown as {onmessage:(e:MessageEvent<Message>)=>void;postMessage:(data:unknown,transfer?:Transferable[])=>void};
 let surface:OffscreenCanvas|undefined;
 let points:Point[]=[];
@@ -85,6 +85,11 @@ worker.onmessage=({data})=>{
     ctx.fillRect(0,0,box.width,box.height);
     ctx.globalCompositeOperation='source-over';
    }
+  }
+  if(data.cpuDisplay){
+   const pixels=ctx.getImageData(0,0,box.width,box.height);
+   worker.postMessage({serial,pixels,region:full},[pixels.data.buffer]);
+   return;
   }
   const bitmap=canvas.transferToImageBitmap();
   worker.postMessage({serial,bitmap,region:full},[bitmap]);
