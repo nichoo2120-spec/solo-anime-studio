@@ -42,7 +42,7 @@ export class LiveBlendWorker{
   if((stroke.impastoVersion??0)<24||stroke.transform||stroke.perspective)return;
   if(!this.job&&!this.queuedNib.holds(stroke.id))return;
   const queued=this.job?.id===stroke.id?undefined:this.queuedNib;
-  if(queued)this.queuedNib=new OilNibOverlay(this.request);
+  if(queued)this.queuedNib=queued.fork();
   const index=layer.operations.length-1;
   this.releasedOil.set(stroke,{project,layer:layer.id,index,queued});
  }
@@ -181,7 +181,7 @@ export class LiveBlendWorker{
      j.oilNib=true;this.nib.reset();
      // Keep the paint that was shown while this stroke waited for its job.
      const retained=this.releasedOil.get(s);
-     if(retained?.queued){this.nib.dispose();this.nib=retained.queued;retained.queued=undefined;}
+     if(retained?.queued){retained.queued.transferTo(this.nib);retained.queued=undefined;}
      else if(this.queuedNib.holds(s.id)){const shown=this.nib;this.nib=this.queuedNib;this.queuedNib=shown;}
     }
     let history:OilLayerHistory|undefined;
