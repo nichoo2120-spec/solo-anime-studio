@@ -45,7 +45,7 @@ worker.onmessage=({data})=>{
   if(!full.width||!full.height){worker.postMessage({serial});return;}
   // A very large brush paints a reduced copy; it is provisional and is
   // replaced by the exact pixels within a few frames.
-  const scale=Math.min(1,Math.sqrt(maxNibPixels/(full.width*full.height)));
+  const scale=Math.min(1,Math.sqrt((data.cpuDisplay?32_000:maxNibPixels)/(full.width*full.height)));
   const s:Stroke=scale<1?{...original,size:original.size*scale,points:original.points.map(p=>({...p,x:(p.x-full.x)*scale,y:(p.y-full.y)*scale}))}:original;
   const geometry=scale<1?finalGeometry(s):originalGeometry;
   const box=scale<1?{x:0,y:0,width:Math.ceil(full.width*scale),height:Math.ceil(full.height*scale)}:full;

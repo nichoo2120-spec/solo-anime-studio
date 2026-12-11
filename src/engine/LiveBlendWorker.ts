@@ -22,7 +22,7 @@ export type NativeMixSeed={mask:HTMLCanvasElement;paint:HTMLCanvasElement;box:{x
 export type BlendBaseline={pixels:Uint8ClampedArray;region:RasterRegion;seed?:NativeMixSeed};
 export type BlendDelta={mask:HTMLCanvasElement;patch:HTMLCanvasElement;tiles:Map<string,{x:number;y:number;w:number;h:number}>;revision:number;final?:boolean;group?:BlendBaseline;support?:RasterRegion;dirty?:RasterRegion;box?:{x:number;y:number;w:number;h:number}};
 type Reply={oilWarmFailed?:true;oilPixels?:ImageData;unchanged?:true;maskData?:Uint8ClampedArray;paintData?:Uint8ClampedArray;token:number;serial:number;deltaMask?:ImageBitmap;deltaPaint?:ImageBitmap;tiles?:{x:number;y:number;w:number;h:number}[];support?:RasterRegion;bitmap?:ImageBitmap;region?:RasterRegion;final?:boolean;error?:string};
-type Job={token:number;id:string;ownershipBase?:BlendBaseline;source:HTMLCanvasElement;signature:string;blankOil:boolean;ready:boolean;inFlight:boolean;finalSerial?:number;pendingOilPatch?:{bitmap?:ImageBitmap;oilPixels?:ImageData;region:RasterRegion};queued?:{stroke:Stroke;final:boolean};geometry?:unknown;pointsRef?:Point[];pointCount:number;bitmapSent?:boolean;lastPoint?:Point;oilTip?:OilTipPreview;oilNib?:boolean;oilSamples?:number;oilFinal?:Stroke;sentOilPoints?:string;shownOilPoints?:string;initialOilBounds?:RasterRegion;initialOilContact?:HTMLCanvasElement;settleOilOnReply?:boolean;resolve?:(surface:HTMLCanvasElement|undefined)=>void;timer?:ReturnType<typeof setTimeout>};
+type Job={token:number;id:string;ownershipBase?:BlendBaseline;source:HTMLCanvasElement;signature:string;blankOil:boolean;ready:boolean;inFlight:boolean;finalSerial?:number;pendingOilPatch?:{bitmap?:ImageBitmap;oilPixels?:ImageData;region:RasterRegion};queued?:{stroke:Stroke;final:boolean};geometry?:unknown;pointsRef?:Point[];pointCount:number;bitmapSent?:boolean;lastPoint?:Point;oilTip?:OilTipPreview;oilNib?:boolean;oilSamples?:number;oilFinal?:Stroke;sentOilPoints?:string;shownOilPoints?:string;initialOilBounds?:RasterRegion;initialOilContact?:HTMLCanvasElement;initialOilPreviewOnly?:boolean;settleOilOnReply?:boolean;resolve?:(surface:HTMLCanvasElement|undefined)=>void;timer?:ReturnType<typeof setTimeout>};
 
 /** Keep the existing browser Canvas pigment calculations off the input thread.
  * One update is in flight; newer input coalesces instead of building a backlog.
@@ -102,7 +102,7 @@ export class LiveBlendWorker{
  retryForNewGesture(){if(!this.failed||performance.now()<this.retryAfter)return;this.failed=false;this.warm();}
  initialOilContact(s:Stroke){
   const job=this.job;
-  return job?.id===s.id&&job.initialOilContact&&job.initialOilBounds
+  return job?.id===s.id&&job.initialOilContact&&job.initialOilBounds&&!(job.initialOilPreviewOnly&&this.nib.visible)
    ?{canvas:job.initialOilContact,bounds:job.initialOilBounds}:undefined;
  }
  /** Draw the provisional oil nib for this stroke over its layer, if one is showing. */
@@ -112,6 +112,10 @@ export class LiveBlendWorker{
    // After pen-up the nib keeps covering the release samples until the
    // exact stroke is resolved.
    if(j.resolve)this.nib.update(s,j.oilSamples??0,j.source.width,j.source.height);
+   if(j.resolve&&j.initialOilPreviewOnly&&!this.nib.visible&&j.initialOilContact&&j.initialOilBounds){
+    const {x,y,width,height}=j.initialOilBounds;
+    ctx.drawImage(j.initialOilContact,x,y,width,height);
+   }
    this.nib.draw(ctx);
   }else if(this.queuedNib.holds(s.id))this.queuedNib.draw(ctx);
  }
@@ -199,14 +203,19 @@ export class LiveBlendWorker{
       const clearContact=(s.impastoVersion??0)>=26&&
        (blankOil||history&&oilLayer&&this.clearOilContact(oilLayer.layer,bounds,source.width,source.height));
       if(clearContact){
-       const patch=canvas(bounds.width,bounds.height),ctx=patch.getContext('2d',{willReadFrequently:true})!;
-       ctx.translate(-bounds.x,-bounds.y);
+       // Large CPU contacts use a smaller display patch. The exact worker
+       // still paints the original stroke, including single-point taps.
+       const scale=blankOil&&s.size>=300&&oilHardwareUnavailable()?100/s.size:1;
+       const patch=canvas(Math.ceil(bounds.width*scale),Math.ceil(bounds.height*scale));
+       const ctx=patch.getContext('2d',{willReadFrequently:true})!;
        ctx.globalAlpha=s.opacity;
-       // A populated layer uses the float height-plane lighting path, even
-       // where its height is zero. Use the same path for the immediate dab.
+       const point=s.points[0];
+       const contact=scale===1?s:{...s,size:s.size*scale,points:[{...point,x:(point.x-bounds.x)*scale,y:(point.y-bounds.y)*scale}]};
+       if(scale===1)ctx.translate(-bounds.x,-bounds.y);
        const baseHeight=blankOil?undefined:(this.emptyOilHeight??=canvas(1,1));
-       drawStroke(ctx,s,'final',undefined,false,true,false,baseHeight);
+       drawStroke(ctx,contact,'final',undefined,false,true,false,baseHeight);
        j.initialOilContact=patch;
+       j.initialOilPreviewOnly=scale!==1;
        j.initialOilBounds=bounds;
       }else if(!history){
        const mask=canvas(bounds.width,bounds.height),maskContext=mask.getContext('2d')!;
@@ -218,8 +227,8 @@ export class LiveBlendWorker{
       if(!history||j.initialOilContact)this.dirty=bounds;
       if(blankOil)j.initialOilBounds=bounds;
      }
-     if(blankOil)j.shownOilPoints=JSON.stringify(s.points);
-     if((s.impastoVersion??0)<24||blankOil)j.geometry=geometry;
+     if(blankOil&&!j.initialOilPreviewOnly)j.shownOilPoints=JSON.stringify(s.points);
+     if((s.impastoVersion??0)<24||blankOil&&!j.initialOilPreviewOnly)j.geometry=geometry;
     }
     if(blankOil){
      this.worker.postMessage({kind:'begin',token,width:source.width,height:source.height,blankOil:true,currentOilCpu:(s.impastoVersion??0)>=26&&oilHardwareUnavailable()});
@@ -285,9 +294,9 @@ export class LiveBlendWorker{
    return {preview,done:Promise.resolve(preview)};
   }
   if(j.oilTip){j.oilFinal=s;this.updateOilTip(s);}
-  if(j.blankOil&&j.initialOilContact&&j.initialOilBounds&&s.points.length>1&&oilHardwareUnavailable()){
+  if(j.blankOil&&j.initialOilContact&&j.initialOilBounds&&s.points.length>1&&!this.nib.visible&&oilHardwareUnavailable()){
    // The worker can still be loading on the first quick stroke after startup.
-   // A small patch can finish immediately with the same raster used to replay it.
+   // Fill in a small release synchronously only when there is no nib to keep it visible.
    const bounds=strokeRasterBounds(s,j.source.width,j.source.height);
    if(bounds.width*bounds.height<=32_768){
     const preview=this.surface,ctx=preview.getContext('2d')!;
@@ -299,7 +308,7 @@ export class LiveBlendWorker{
     return {preview,done:Promise.resolve(preview)};
    }
   }
-  if(j.initialOilContact&&j.initialOilBounds){
+  if(j.initialOilContact&&j.initialOilBounds&&!j.initialOilPreviewOnly){
    this.surface.getContext('2d')!.drawImage(j.initialOilContact,j.initialOilBounds.x,j.initialOilBounds.y);
    j.initialOilContact=undefined;
   }

@@ -43,6 +43,19 @@ test('five oil brushes keep the 0.5.293 committed, history and reopened pixels',
    store.commit({...p,layers:[...p.layers,second],activeLayerId:second.id});await check();
    store.select(p.activeLayerId);await check();
    store.replace(await importProject(new File([encodeProjectBrushMasks(store.getSnapshot())],'Oil.solo.json')));await check();
+   const original=store.getSnapshot(),blank=newLayer('Large tap');
+   store.commit({...original,layers:[...original.layers,blank],activeLayerId:blank.id});
+   e.setInput('brush',{...brushes.find((p:any)=>p.id==='oil-highlight').settings,size:500,color:'#be4920'});
+   await frame();await frame();
+   for(const type of ['pointerdown','pointerup']){
+    c.dispatchEvent(new PointerEvent(type,{pointerId:3,isPrimary:true,pointerType:'pen',button:0,
+     buttons:type==='pointerdown'?1:0,pressure:type==='pointerdown'?.8:0,clientX:210,clientY:150}));
+   }
+   await e.renderer.whenSettled();
+   const tapped=store.getSnapshot(),layer=activeLayer(tapped),replay=new LayerRenderer(false);
+   if(layer.operations.length!==1||await hash(e.renderer.get(layer,tapped))!==await hash(replay.get(layer,tapped)))
+    throw Error('A large pen tap must commit its exact pixels');
+   replay.clear();
    return rows;
   }finally{e.dispose();}
  });
