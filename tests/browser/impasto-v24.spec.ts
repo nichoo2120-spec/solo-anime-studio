@@ -195,7 +195,10 @@ for(const backend of ['cpu','legacy-webgl2','software-webgl','hardware-webgl'] a
  if(version===24)continue;
  test(`oil v${version} latency budgets on ${backend}`,async({baseURL,channel})=>{
   test.setTimeout(120000);
-  const browser=await chromium.launch({channel,args});
+  // Force the Canvas 2D fallback too. SwiftShader selects software WebGL,
+  // but Chromium can still use the GPU process for Canvas 2D readbacks.
+  const canvasArgs=backend==='software-webgl'?[...args,'--disable-accelerated-2d-canvas']:args;
+  const browser=await chromium.launch({channel,args:canvasArgs});
   try{
    const page=await browser.newPage({baseURL,viewport:{width:1440,height:960}});
    await page.route(new URL('/',baseURL).href, route=>route.fulfill({contentType:'text/html',body:'<!doctype html>'}));
