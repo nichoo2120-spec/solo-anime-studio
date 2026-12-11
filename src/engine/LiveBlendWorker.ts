@@ -36,6 +36,28 @@ export class LiveBlendWorker{
  // A stroke that starts while the previous oil stroke is still being finished
  // has no exact job yet. This overlay keeps its paint visible until it does.
  private queuedNib:OilNibOverlay;
+ // Map order is the paint order. The exact layer never receives these overlays.
+ private releasedOil=new Map<Stroke,{project:string;layer:string;index:number;queued?:OilNibOverlay}>();
+ retainOil(stroke:Stroke,project:string,layer:Layer){
+  if((stroke.impastoVersion??0)<24||stroke.transform||stroke.perspective)return;
+  const queued=this.job?.id===stroke.id?undefined:this.queuedNib;
+  if(queued)this.queuedNib=new OilNibOverlay(this.request);
+  const index=layer.operations.length-1;
+  this.releasedOil.set(stroke,{project,layer:layer.id,index,queued});
+ }
+ releaseOil(stroke:Stroke){
+  this.releasedOil.get(stroke)?.queued?.dispose();
+  this.releasedOil.delete(stroke);
+ }
+ drawReleasedOil(ctx:CanvasRenderingContext2D,layer:Layer,p:Project){
+  for(const [stroke,entry] of this.releasedOil){
+   if(entry.project!==p.id||entry.layer!==layer.id||layer.operations[entry.index]!==stroke)continue;
+   if(entry.queued){
+    entry.queued.update(stroke,0,p.width,p.height);
+    entry.queued.draw(ctx);
+   }else this.drawOilNib(ctx,stroke);
+  }
+ }
  private oilHistory?:{key:string;operations:Operation[]};
  private emptyOilHeight?:HTMLCanvasElement;
  get presentedMixerSamples(){return this.mixerPreview?.presentedSamples??0;}
@@ -100,7 +122,7 @@ export class LiveBlendWorker{
  }
  deltaFor(s:Stroke){return this.job?.id===s.id?this.delta:undefined;}
  cancel(reuseSurfaces=false){if(!reuseSurfaces)this.oilHistory=undefined;if(this.delta){this.delta.mask.width=this.delta.mask.height=this.delta.patch.width=this.delta.patch.height=0;this.delta=undefined;}const j=this.job;if(j){if(j.timer)clearTimeout(j.timer);j.pendingOilPatch?.bitmap?.close();if(j.oilNib)this.nib.reset();j.resolve?.(undefined);}this.job=undefined;this.mixerPreview=undefined;this.dirty=undefined;this.token++;this.worker?.postMessage({kind:'cancel',token:this.token,reuseSurfaces});this.surface.width=this.surface.height=0;}
- dispose(){this.cancel();this.nib.dispose();this.queuedNib.dispose();this.worker?.terminate();this.worker=undefined;}
+ dispose(){for(const stroke of this.releasedOil.keys())this.releaseOil(stroke);this.cancel();this.nib.dispose();this.queuedNib.dispose();this.worker?.terminate();this.worker=undefined;}
  matches(s:Stroke,source:HTMLCanvasElement){return !!this.job&&this.job.id===s.id&&this.job.source===source&&!this.failed;}
  takeRegion(s:Stroke){if(this.job?.id!==s.id)return undefined;const r=this.dirty??{x:0,y:0,width:0,height:0};this.dirty=undefined;
   const tip=this.updateOilTip(s)??this.mixerPreview?.bounds(s);if(!tip)return r;if(!r.width)return tip;
@@ -153,7 +175,9 @@ export class LiveBlendWorker{
     else if((s.impastoVersion??0)>=24&&!s.transform&&!s.perspective){
      j.oilNib=true;this.nib.reset();
      // Keep the paint that was shown while this stroke waited for its job.
-     if(this.queuedNib.holds(s.id)){const shown=this.nib;this.nib=this.queuedNib;this.queuedNib=shown;}
+     const retained=this.releasedOil.get(s);
+     if(retained?.queued){this.nib.dispose();this.nib=retained.queued;retained.queued=undefined;}
+     else if(this.queuedNib.holds(s.id)){const shown=this.nib;this.nib=this.queuedNib;this.queuedNib=shown;}
     }
     let history:OilLayerHistory|undefined;
     if((s.impastoVersion??0)>=25&&!blankOil&&oilLayer&&oilLayer.layer.operations.every(op=>

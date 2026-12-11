@@ -10,7 +10,7 @@ test('oil paint keeps a raised body without bristle detail and relights without 
   const {finalGeometry}=await load('/src/engine/geometryCache.ts');
   const settings=stockPresets.find((preset:any)=>preset.id==='oil-filbert').settings;
   const stroke={...brushStrokeMetadata(settings,true),id:'oil-relief',kind:'stroke',tool:'brush',
-   size:100,opacity:1,response:1,pressure:true,pressureWidth:true,color:'#c87562',oilBristles:0,oilJitter:0,
+   impastoVersion:4,size:100,opacity:1,response:1,pressure:true,pressureWidth:true,color:'#c87562',oilBristles:0,oilJitter:0,
    points:[{x:100,y:110,p:1},{x:280,y:110,p:1}]};
   function render(overrides:Record<string,unknown>,heightOnly=false){
    const canvas=Object.assign(document.createElement('canvas'),{width:380,height:220});
