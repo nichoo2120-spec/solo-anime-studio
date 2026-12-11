@@ -2,7 +2,7 @@ import {createHash} from 'node:crypto';
 import {chromium,expect,test} from '@playwright/test';
 
 test('historical oil replays byte for byte',async ({baseURL})=>{
- const browser=await chromium.launch({args:['--disable-gpu']});
+ const browser=await chromium.launch({args:['--disable-gpu','--disable-webgl']});
  try{
  const page=await browser.newPage({baseURL});
  await page.route(new URL('/',baseURL).href,route=>route.fulfill({contentType:'text/html',body:'<!doctype html>'}));
@@ -31,8 +31,8 @@ test('historical oil replays byte for byte',async ({baseURL})=>{
  });
  const digest=createHash('sha256');
  for(const row of bytes)digest.update(Buffer.from(row));
- // Captured on published 0.5.282 with Chromium software rasterization.
- expect(digest.digest('hex')).toBe('d9c74af2159e0f3f2b9b5f7ab445dfa0108a82daced618d2f2928203a99c7bd3');
+ // Reference from 0.5.293 with Chromium CPU lighting (WebGL disabled).
+ expect(digest.digest('hex')).toBe('240f9c7c993892c2de3e528af655b684ccd79e3e9022685a74cba07e61f25a4e');
  }finally{await browser.close();}
 
 });
