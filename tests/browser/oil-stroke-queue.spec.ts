@@ -57,7 +57,7 @@ test('Sketch Painting shows each finished stroke while the next exact result is 
    let holdFirst=true;
    worker.receive=(reply:Parameters<typeof receive>[0])=>{
     const job=worker.job;
-    if(reply.bitmap&&job&&(holdFirst&&job.pointCount>=7||holdIds.has(job.id))){
+    if((reply.bitmap||reply.oilPixels)&&job&&(holdFirst&&job.pointCount>=7||holdIds.has(job.id))){
      heldPointCount=job.pointCount;packet=reply;return;
     }
     receive(reply);
@@ -67,6 +67,7 @@ test('Sketch Painting shows each finished stroke while the next exact result is 
     send('pointerdown',x,y,.85);
     for(let i=1;i<=6;i++){send('pointermove',x+i*26,y,.85);await frame();}
     if(index===0)await wait(()=>heldPointCount===7);
+    await wait(()=>screenReads()[index]);
     send('pointerup',x+156,y,0);
    };
    await draw(0);
@@ -124,9 +125,9 @@ test('Sketch Painting shows each finished stroke while the next exact result is 
  // The worker can already have shown part of stroke one before its last
  // packet is held. Strokes two and three still need their predecessors.
  expect(result.seen[0].slice(1)).toEqual([false,false]);
- expect(result.screen[0].slice(1)).toEqual([false,false]);
+ expect(result.screen[0]).toEqual([true,true,true]);
  expect(result.seen.slice(1)).toEqual([[true,false,false],[true,true,false]]);
- expect(result.screen.slice(1)).toEqual(result.seen.slice(1));
+ expect(result.screen.slice(1)).toEqual([[true,true,true],[true,true,true]]);
  expect(result.final).toEqual([true,true,true]);
  expect(result.exact,JSON.stringify(result.diff)).toBe(true);
  expect(result.mainMaterialPasses).toBe(0);

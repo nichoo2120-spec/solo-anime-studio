@@ -259,7 +259,8 @@ export function shadeImpasto(mask:CanvasRenderingContext2D,s:Stroke,dabs:StampDa
  const sculpted=(s.impastoVersion??0)>=4,gain=(s.impastoVersion??0)>=21?1.04:s.impastoVersion===16&&s.pressure?1.9:(s.impastoVersion??0)>=17&&s.pressure?1.35:(s.impastoVersion??0)>=6&&s.pressure?1.18:sculpted?1.72:s.impastoVersion===3?1.44:1;
  const light={x:Math.cos(angle)*gain,y:Math.sin(angle)*gain,weave:s.oilCanvas?1:0,jitter:(s.impastoVersion??0)>=2?s.oilJitter??.065:0,offsetX:box.x,offsetY:box.y,sculpted};
  const color=parseInt(s.color.slice(1),16),rgb=[color>>16&255,color>>8&255,color&255];
- const colorLayer=heightOnly?c:(s.impastoVersion??0)>=24?lightOilV24(c,rgb,s,box,baseHeight):(s.impastoVersion??0)>=21?sweptOilLight(c,rgb,light,(s.impastoVersion??0)>=22):((s.impastoVersion??0)>=18||typeof window!=='undefined')?gpuLight(c,rgb,light)??cpuLight(c,rgb,light):cpuLight(c,rgb,light);
+ const colorLayer=heightOnly?c:(s.impastoVersion??0)>=24?lightOilV24(c,rgb,s,box,baseHeight,mask):(s.impastoVersion??0)>=21?sweptOilLight(c,rgb,light,(s.impastoVersion??0)>=22):((s.impastoVersion??0)>=18||typeof window!=='undefined')?gpuLight(c,rgb,light)??cpuLight(c,rgb,light):cpuLight(c,rgb,light);
+ if(colorLayer===mask.canvas)return;
  mask.globalCompositeOperation='source-in';
  if((s.impastoVersion??0)>=24&&!heightOnly)mask.drawImage(colorLayer,0,0,box.width,box.height,0,0,box.width,box.height);
  else mask.drawImage(colorLayer,0,0);

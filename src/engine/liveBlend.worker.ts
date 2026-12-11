@@ -1,7 +1,7 @@
 import {isBrushBlendVersion} from '../core/brushBlend';
 import type {ImpastoControls} from '../core/impasto';
 import {oilContact} from './oilContact';
-import {warmOilLighting} from './oilLightV24';
+import {setCurrentOilCpu,warmOilLighting} from './oilLightV24';
 import {OilHeightTiles,setOilHeightTiles,type OilHeightTileData} from './oilHeightTiles';
 import {nativePixelsDiffer} from './nativePixelDelta';
 import type {Point,Stroke} from '../core/model';
@@ -20,21 +20,65 @@ import type {OilLayerHistory} from './LiveBlendWorker';
 import {newProject,type Layer,type Project} from '../core/model';
 import {resetDryBristleV3MixModel} from './dryBristleV3';
 import type {RasterRegion} from './liveRaster';
+import {oilUsesPressureLoad} from '../core/impasto';
 Object.defineProperty(globalThis,'document',{value:{createElement:(tag:string)=>{if(tag!=='canvas')throw Error('Unsupported worker element');return new OffscreenCanvas(1,1);}}});
-type Message={kind:'begin'|'update'|'cancel'|'warm-oil';oilControls?:ImpastoControls;token:number;serial:number;width:number;height:number;base?:ImageBitmap;blankOil?:boolean;oilPigment?:ImageBitmap;oilHeight?:ImageBitmap;oilFloat?:OilHeightTileData;oilHistory?:OilLayerHistory;readFrequently?:boolean;nativeDelta?:boolean;basePixels?:Uint8ClampedArray;deltaPixels?:Uint8ClampedArray;deltaRegion?:RasterRegion;seeded?:boolean;compactReplies?:boolean;blendSample?:BlendSampleSource;reuseSurfaces?:boolean;stroke?:Stroke;pointDelta?:Point[];resetPoints?:boolean;reuseBitmap?:boolean;final?:boolean;priorityFinal?:boolean};
+type Message={kind:'begin'|'update'|'cancel'|'warm-oil'|'oil-warm-history';currentOilCpu?:boolean;oilControls?:ImpastoControls;token:number;serial:number;width:number;height:number;base?:ImageBitmap;blankOil?:boolean;oilPigment?:ImageBitmap;oilHeight?:ImageBitmap;oilFloat?:OilHeightTileData;oilHistory?:OilLayerHistory;readFrequently?:boolean;nativeDelta?:boolean;basePixels?:Uint8ClampedArray;deltaPixels?:Uint8ClampedArray;deltaRegion?:RasterRegion;seeded?:boolean;compactReplies?:boolean;blendSample?:BlendSampleSource;reuseSurfaces?:boolean;stroke?:Stroke;pointDelta?:Point[];resetPoints?:boolean;reuseBitmap?:boolean;final?:boolean;priorityFinal?:boolean};
 const worker=self as unknown as {onmessage:(e:MessageEvent<Message>)=>void;postMessage:(data:unknown,transfer?:Transferable[])=>void};
 let surfaceMode:boolean|undefined;
 let token=0,base:OffscreenCanvas|undefined,target:OffscreenCanvas|undefined,region:RasterRegion|undefined;
 let deltaSupport:RasterRegion|undefined,deltaRegion:RasterRegion|undefined;
 let deltaBase:Uint8ClampedArray|undefined,deltaRead:OffscreenCanvas|undefined,deltaMask:OffscreenCanvas|undefined,deltaPaint:OffscreenCanvas|undefined;
 let pigmentPoints=0;
-let blankOil=false;
+let blankOil=false,blankOilCpu=false;
 let blankOilPatch:OffscreenCanvas|undefined;
 let oilPreviewKey:string|undefined,oilPreviewRegion:RasterRegion|undefined;
 let oilPreviewDelivery:Promise<void>|undefined;
+// v0.5.292: pen oil strokes load pickup paint. That layer depends only on the
+// stroke and the unchanged base, so a helper worker builds it while this
+// worker renders the stroke. Any failure falls back to the inline path.
+type PickupReply={serial:number;image?:ImageBitmap;missing?:boolean;error?:string};
+let pickupWorker:Worker|undefined,pickupFailed=false,pickupSerial=0,pickupPlaneKey=0;
+let pickupPlane:{token:number;base:HTMLCanvasElement;key:number;posted:boolean}|undefined;
+const pickupWaiting=new Map<number,(reply:PickupReply|undefined)=>void>();
+let oilPickupBusy:Promise<void>|undefined;
+function pickupHelper(){
+ if(pickupFailed)return undefined;
+ if(pickupWorker)return pickupWorker;
+ try{
+  const w=new Worker(new URL('./oilPickup.worker.ts',import.meta.url),{type:'module'});
+  w.onmessage=({data}:MessageEvent<PickupReply>)=>{const done=pickupWaiting.get(data.serial);pickupWaiting.delete(data.serial);if(data.error)pickupFailed=true;done?done(data):data.image?.close();};
+  const fail=()=>{pickupFailed=true;pickupWorker=undefined;for(const done of pickupWaiting.values())done(undefined);pickupWaiting.clear();};
+  w.onerror=e=>{e.preventDefault();fail();};w.onmessageerror=fail;
+  return pickupWorker=w;
+ }catch{pickupFailed=true;return undefined;}
+}
+async function requestPickup(s:Stroke,box:RasterRegion,base:HTMLCanvasElement,readFrequently:boolean):Promise<{base:HTMLCanvasElement;image?:ImageBitmap}|undefined>{
+ const helper=pickupHelper();if(!helper)return undefined;
+ if(!pickupPlane||pickupPlane.token!==token||pickupPlane.base!==base){
+  // Copy the unchanged base to the helper in the background. Until it has
+  // arrived this worker draws the pickup inline, so the first dab never waits.
+  const sent={token,base,key:++pickupPlaneKey,posted:false};pickupPlane=sent;
+  createImageBitmap(base as unknown as OffscreenCanvas).then(plane=>{
+   if(pickupPlane!==sent||!pickupWorker){plane.close();return;}
+   pickupWorker.postMessage({serial:0,planeKey:sent.key,plane,readFrequently},[plane]);sent.posted=true;
+  },()=>{if(pickupPlane===sent)pickupPlane=undefined;});
+  return undefined;
+ }
+ if(!pickupPlane.posted)return undefined;
+ const serial=++pickupSerial;
+ const reply=await new Promise<PickupReply|undefined>(resolve=>{
+  // A helper that stops answering must never stall painting.
+  const timer=setTimeout(()=>{if(pickupWaiting.delete(serial)){pickupFailed=true;resolve(undefined);}},1500);
+  pickupWaiting.set(serial,reply=>{clearTimeout(timer);resolve(reply);});
+  helper.postMessage({serial,planeKey:pickupPlane!.key,readFrequently,stroke:s,box});
+ });
+ if(!reply||reply.missing||reply.error){reply?.image?.close();if(reply?.missing)pickupPlane=undefined;return undefined;}
+ return {base,image:reply.image};
+}
 let oilPigment:HTMLCanvasElement|undefined,oilHeight:HTMLCanvasElement|undefined;
 let retainedOil:{key:string;layer:Layer;project:Project;renderer:LayerRenderer}|undefined;
 let compactReplies=false,lastPixels:Uint8ClampedArray|undefined;
+let oilMask:OffscreenCanvas|undefined;
 let nativeMask:OffscreenCanvas|undefined;let nativeStrokeRaster:LiveStrokeRaster|undefined;
 let activeStroke:Stroke|undefined,activeStrokeToken=0;
 let characterPreviewKey:string|undefined,characterMaskBounds:RasterRegion|undefined;
@@ -66,9 +110,59 @@ function mixPreviewGeometryStroke(stroke:Stroke):Stroke{
  return kept.length===source.length?stroke:{...stroke,points:kept};
 }
 
+// Test builds name the worker to compare each parallel pickup with the inline path.
+const verifyOilPickup=(self as unknown as {name?:string}).name==='oil-pickup-verify';
+function verifyParallelPickup(tc:CanvasRenderingContext2D,surface:HTMLCanvasElement,s:Stroke,footprint:RasterRegion,bc:HTMLCanvasElement,geometry:ReturnType<typeof finalGeometry>){
+ const full=new OffscreenCanvas(tc.canvas.width,tc.canvas.height),fc=full.getContext('2d',{willReadFrequently:true})! as unknown as CanvasRenderingContext2D;
+ const {x,y,width,height}=footprint;
+ fc.drawImage(bc,x,y,width,height,x,y,width,height);
+ compositePaintStroke(fc,surface,s,0,0,footprint,bc,oilPigment,oilHeight,false,geometry);
+ const a=fc.getImageData(x,y,width,height).data,b=tc.getImageData(x,y,width,height).data;
+ let diff=0;for(let i=0;i<a.length;i++)if(a[i]!==b[i])diff++;
+ console.log('WT OILPICKUP '+JSON.stringify({diff,bytes:a.length}));
+}
+function applyOilHistory(width:number,height:number,history:OilLayerHistory){
+ const {key,retain,operations}=history;
+ if(retainedOil?.key!==key){
+  retainedOil?.renderer.clear();
+  const project=newProject('Oil paint',width,height);
+  retainedOil={key,project,layer:project.layers[0],renderer:new LayerRenderer(false)};
+ }
+ const {layer:previous}=retainedOil;
+ if(retain>previous.operations.length)throw Error('Oil material history prefix unavailable');
+ retainedOil.layer={...previous,operations:[...previous.operations.slice(0,retain),...operations]};
+ return retainedOil;
+}
+// Checks that material warmed ahead of pen-down equals a fresh replay.
+function verifyRetainedOil(layer:Layer,project:Project,pickup:boolean){
+ const fresh=new LayerRenderer(false),retained=retainedOil!.renderer;
+ const planes:[string,HTMLCanvasElement|undefined,HTMLCanvasElement|undefined][]=[['height',retained.getImpastoHeight(layer,project),fresh.getImpastoHeight(layer,project)]];
+ if(pickup)planes.push(['pigment',retained.getOilPigment(layer,project),fresh.getOilPigment(layer,project)]);
+ for(const [name,a,b] of planes){
+  if(!a||!b){console.log('WT OILWARM '+JSON.stringify({name,missing:true}));continue;}
+  const read=(c:HTMLCanvasElement)=>c.getContext('2d',{willReadFrequently:true})!.getImageData(0,0,c.width,c.height).data;
+  const x=read(a),y=read(b);let diff=0;for(let i=0;i<x.length;i++)if(x[i]!==y[i])diff++;
+  console.log('WT OILWARM '+JSON.stringify({name,diff,ops:layer.operations.length}));
+ }
+ fresh.clear();
+}
 worker.onmessage=async({data:j})=>{
+ while(oilPickupBusy)await oilPickupBusy;
  let pendingBitmaps:ImageBitmap[]=[];
  try{
+  // v0.5.293: replay the layer's oil material while the pen is up, so the
+  // next pen-down finds the pigment and height planes ready.
+  if(j.kind==='oil-warm-history'){
+   if(j.oilHistory){
+    try{
+     const {layer,project,renderer}=applyOilHistory(j.width,j.height,j.oilHistory);
+     if(j.oilHistory.pickup)renderer.getOilPigment(layer,project);
+     renderer.getImpastoHeight(layer,project);
+    }catch{retainedOil?.renderer.clear();retainedOil=undefined;worker.postMessage({oilWarmFailed:true});}
+   }
+   return;
+  }
+  if(j.kind==='warm-oil'||j.kind==='begin')setCurrentOilCpu(j.currentOilCpu===true);
   if(j.kind==='warm-oil'){
    if(j.oilControls){
     oilContact(j.oilControls,1);
@@ -78,7 +172,7 @@ worker.onmessage=async({data:j})=>{
    return;
   }
   if(j.kind!=='update'){
-   blankOil=!!j.blankOil;
+   blankOil=!!j.blankOil;blankOilCpu=blankOil&&j.currentOilCpu===true;
    oilPigment=oilHeight=undefined;oilPreviewKey=undefined;oilPreviewRegion=undefined;oilPreviewDelivery=undefined;
    activeStroke=undefined;activeStrokeToken=0;characterPreviewKey=undefined;characterMaskBounds=undefined;
    compactReplies=!!j.compactReplies;pigmentPoints=0;
@@ -87,7 +181,7 @@ worker.onmessage=async({data:j})=>{
    for(const c of [deltaRead,deltaMask,deltaPaint])if(c)c.width=c.height=0;deltaRead=deltaMask=deltaPaint=undefined;
    resetWetSmudgeCaches();resetGentleBlend();resetSilkBlend();resetBrushBlend();setLiveBlendSample(j.kind==='begin'?j.blendSample:undefined);if(target)resetPigmentMix(target as unknown as HTMLCanvasElement,true);nativeStrokeRaster?.reset();token=j.token;region=undefined;
    if(nativeMask)nativeMask.getContext('2d')!.reset();
-   if(j.kind==='cancel'){if(!j.reuseSurfaces){retainedOil?.renderer.clear();retainedOil=undefined;blankOilPatch=undefined;if(target)resetPigmentMix(target as unknown as HTMLCanvasElement);for(const c of [base,target,nativeMask])if(c)c.width=c.height=0;base=target=nativeMask=undefined;nativeStrokeRaster=undefined;lastPixels=undefined;surfaceMode=undefined;}return;}
+   if(j.kind==='cancel'){if(!j.reuseSurfaces){retainedOil?.renderer.clear();retainedOil=undefined;blankOilPatch=oilMask=undefined;if(target)resetPigmentMix(target as unknown as HTMLCanvasElement);for(const c of [base,target,nativeMask])if(c)c.width=c.height=0;base=target=nativeMask=undefined;nativeStrokeRaster=undefined;lastPixels=undefined;surfaceMode=undefined;}return;}
    const readFrequently=j.nativeDelta||j.readFrequently!==false;
    if(!base||!target||base.width!==j.width||base.height!==j.height||surfaceMode!==readFrequently){
     if(target)resetPigmentMix(target as unknown as HTMLCanvasElement);if(base)base.width=base.height=0;if(target)target.width=target.height=0;
@@ -106,18 +200,10 @@ worker.onmessage=async({data:j})=>{
    oilPigment=oilPlane(j.oilPigment);oilHeight=oilPlane(j.oilHeight);
    if(oilHeight&&j.oilFloat)setOilHeightTiles(oilHeight,new OilHeightTiles(j.oilFloat));
    if(j.oilHistory){
-    const {key,retain,operations,pickup}=j.oilHistory;
-    if(retainedOil?.key!==key){
-     retainedOil?.renderer.clear();
-     const project=newProject('Oil paint',j.width,j.height);
-     retainedOil={key,project,layer:project.layers[0],renderer:new LayerRenderer(false)};
-    }
-    const {layer:previous,project,renderer}=retainedOil;
-    if(retain>previous.operations.length)throw Error('Oil material history prefix unavailable');
-    const layer={...previous,operations:[...previous.operations.slice(0,retain),...operations]};
-    retainedOil.layer=layer;
-    if(pickup)oilPigment=renderer.getOilPigment(layer,project);
+    const {layer,project,renderer}=applyOilHistory(j.width,j.height,j.oilHistory);
+    if(j.oilHistory.pickup)oilPigment=renderer.getOilPigment(layer,project);
     oilHeight=renderer.getImpastoHeight(layer,project);
+    if(verifyOilPickup)verifyRetainedOil(layer,project,j.oilHistory.pickup);
    }
    if(j.nativeDelta){deltaRead=new OffscreenCanvas(j.basePixels?1:j.width,j.basePixels?1:j.height);const read=deltaRead.getContext('2d',{willReadFrequently:true})!;if(j.deltaPixels||j.basePixels)deltaBase=j.deltaPixels??j.basePixels;else{read.drawImage(base,0,0);deltaBase=read.getImageData(0,0,j.width,j.height).data;deltaRead.width=deltaRead.height=1;}deltaMask=new OffscreenCanvas(1,1);deltaPaint=new OffscreenCanvas(1,1);}
    return;
@@ -202,7 +288,7 @@ worker.onmessage=async({data:j})=>{
     const patch=blankOilPatch??=new OffscreenCanvas(r.width,r.height);
     if(patch.width!==r.width)patch.width=r.width;
     if(patch.height!==r.height)patch.height=r.height;
-    const mask=patch.getContext('2d')! as unknown as CanvasRenderingContext2D;
+    const mask=patch.getContext('2d',{willReadFrequently:(s.impastoVersion??0)>=26})! as unknown as CanvasRenderingContext2D;
     mask.resetTransform();
     mask.clearRect(0,0,r.width,r.height);
     mask.save();
@@ -213,17 +299,40 @@ worker.onmessage=async({data:j})=>{
     mask.globalAlpha=s.opacity;
     drawStroke(mask,s,'final',geometry,false,true);
     mask.restore();
+    if(blankOilCpu){
+     // A software drawing surface already holds CPU pixels. Sending those
+     // directly avoids waiting for the browser to transfer a graphics image.
+     const oilPixels=mask.getImageData(0,0,r.width,r.height);
+     worker.postMessage({token:j.token,serial:j.serial,oilPixels,region:r,final:j.final},[oilPixels.data.buffer as ArrayBuffer]);
+     return;
+    }
     const bitmap=patch.transferToImageBitmap();
     worker.postMessage({token:j.token,serial:j.serial,bitmap,region:r,final:j.final},[bitmap]);
     return;
    }
-   if(!nativeMask||nativeMask.width!==target.width||nativeMask.height!==target.height)nativeMask=new OffscreenCanvas(target.width,target.height);
-   const mask=nativeMask.getContext('2d')! as unknown as CanvasRenderingContext2D;
-   mask.clearRect(r.x,r.y,r.width,r.height);
-   drawStroke(mask,s,'final',geometry,false,true,false,(s.impastoVersion??0)>=24?oilHeight:undefined);
-   tc.clearRect(r.x,r.y,r.width,r.height);
-   tc.drawImage(bc,r.x,r.y,r.width,r.height,r.x,r.y,r.width,r.height);
-   compositePaintStroke(tc,nativeMask as unknown as HTMLCanvasElement,s,0,0,footprint,bc,oilPigment,oilHeight,false,geometry);
+   const cpuOil=(s.impastoVersion??0)>=26;
+   let surface=cpuOil?oilMask:nativeMask;
+   if(!surface||surface.width!==target.width||surface.height!==target.height){
+    surface=new OffscreenCanvas(target.width,target.height);
+    if(cpuOil)oilMask=surface;
+    else nativeMask=surface;
+   }
+   const mask=surface.getContext('2d',{willReadFrequently:cpuOil})! as unknown as CanvasRenderingContext2D;
+   const pickupBase=oilPigment??bc;
+   const parallel=cpuOil&&oilUsesPressureLoad(s)&&footprint.width>0&&footprint.height>0?
+    requestPickup(structuredClone(s),footprint,pickupBase,oilPigment?true:surfaceMode!==false):undefined;
+   let release:(()=>void)|undefined;
+   if(parallel)oilPickupBusy=new Promise<void>(resolve=>release=resolve);
+   let pickup:{base:HTMLCanvasElement;image?:ImageBitmap}|undefined;
+   try{
+    mask.clearRect(r.x,r.y,r.width,r.height);
+    drawStroke(mask,s,'final',geometry,false,true,false,(s.impastoVersion??0)>=24?oilHeight:undefined);
+    pickup=parallel?await parallel:undefined;
+    tc.clearRect(r.x,r.y,r.width,r.height);
+    tc.drawImage(bc,r.x,r.y,r.width,r.height,r.x,r.y,r.width,r.height);
+    compositePaintStroke(tc,surface as unknown as HTMLCanvasElement,s,0,0,footprint,bc,oilPigment,oilHeight,false,geometry,pickup);
+    if(verifyOilPickup&&pickup)verifyParallelPickup(tc,surface as unknown as HTMLCanvasElement,s,footprint,bc,geometry);
+   }finally{pickup?.image?.close();if(parallel){oilPickupBusy=undefined;release!();}}
   }else if(!!s.nativeMixVersion||(s.paintTipVersion===2||s.dryBristleVersion===3)&&s.brushTip!=='color-blender'){
    if(!nativeMask||nativeMask.width!==target.width||nativeMask.height!==target.height){nativeMask=new OffscreenCanvas(target.width,target.height);nativeStrokeRaster??=new LiveStrokeRaster();}
    // Rebuild the canonical final mask, but retain carried pigment: contacts
