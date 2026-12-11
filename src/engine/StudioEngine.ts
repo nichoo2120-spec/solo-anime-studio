@@ -941,7 +941,7 @@ export class StudioEngine {
     if(contact){
      ctx.globalAlpha=l.opacity;
      if(displayed.operations.length)ctx.drawImage(c,0,0);
-     ctx.drawImage(contact.canvas,contact.bounds.x,contact.bounds.y);
+     ctx.drawImage(contact.canvas,contact.bounds.x,contact.bounds.y,contact.bounds.width,contact.bounds.height);
      this.blendWorker.drawOilNib(ctx,denseStroke);
      blendTiming.finish();
      continue;
