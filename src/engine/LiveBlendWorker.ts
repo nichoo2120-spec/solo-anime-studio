@@ -205,7 +205,7 @@ export class LiveBlendWorker{
       if(clearContact){
        // Large CPU contacts use a smaller display patch. The exact worker
        // still paints the original stroke, including single-point taps.
-       const scale=blankOil&&s.size>=300&&oilHardwareUnavailable()?0.5:1;
+       const scale=blankOil&&s.size>=300&&oilHardwareUnavailable()?100/s.size:1;
        const patch=canvas(Math.ceil(bounds.width*scale),Math.ceil(bounds.height*scale));
        const ctx=patch.getContext('2d',{willReadFrequently:true})!;
        ctx.globalAlpha=s.opacity;
