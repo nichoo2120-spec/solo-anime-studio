@@ -22,6 +22,16 @@ let surface:OffscreenCanvas|undefined;
 let points:Point[]=[];
 /** Keeps one provisional patch to roughly a 400 x 400 pixel render. */
 const maxNibPixels=160_000;
+// Bound preview geometry work without throwing away paint that the exact
+// worker has yet to show. Keep the end points and the exact-to-preview join.
+function previewSamples(points:Point[],start:number,join:number){
+ const count=points.length-start,limit=400;
+ if(count<=limit)return {points:points.slice(start),join};
+ const step=(count-1)/(limit-1),indices=Array.from({length:limit},(_,i)=>Math.round(i*step));
+ const joinIndex=indices.findIndex(index=>index>=join);
+ indices[joinIndex]=join;
+ return {points:indices.map(index=>points[start+index]),join:joinIndex};
+}
 worker.onmessage=({data})=>{
  if(data.kind==='warm'){
   // The nib always lights on the CPU: its patch is small, and a second
@@ -32,13 +42,14 @@ worker.onmessage=({data})=>{
   }
   return;
  }
- const {serial,width,height,join,from}=data;
+ const {serial,width,height,from}=data;
  try{
   setCurrentOilCpu(true);
   if(data.reset)points=[];
   points.push(...data.pointDelta);
-  const whole:Stroke={...data.stroke,points};
-  const original:Stroke={...data.stroke,points:points.slice(from),taperStart:from?0:data.stroke.taperStart};
+  const sampled=previewSamples(points,from,data.join),join=sampled.join;
+  const whole:Stroke={...data.stroke,points:from?previewSamples(points,0,0).points:sampled.points};
+  const original:Stroke={...data.stroke,points:sampled.points,taperStart:from?0:data.stroke.taperStart};
   setOilNibHints(from?oilNibHints(whole,finalGeometry(whole)):undefined);
   const originalGeometry=finalGeometry(original);
   const full=strokeRasterBounds(original,width,height,originalGeometry);

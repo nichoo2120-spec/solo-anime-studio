@@ -926,7 +926,7 @@ export class StudioEngine {
      ctx.globalAlpha=l.opacity;
      ctx.drawImage(surface,0,0);
      if(pending?.preview===surface)this.blendWorker.drawReleasedOil(ctx,displayed,p);
-     if(live&&workerOilEligible(live))this.blendWorker.drawQueuedOilNib(ctx,live,p.width,p.height);
+     if(live&&workerOilEligible(live)&&!this.initialPressurePending)this.blendWorker.drawQueuedOilNib(ctx,live,p.width,p.height);
      continue;
     }
    }

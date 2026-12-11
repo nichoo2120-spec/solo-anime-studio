@@ -29,7 +29,7 @@ let token=0,base:OffscreenCanvas|undefined,target:OffscreenCanvas|undefined,regi
 let deltaSupport:RasterRegion|undefined,deltaRegion:RasterRegion|undefined;
 let deltaBase:Uint8ClampedArray|undefined,deltaRead:OffscreenCanvas|undefined,deltaMask:OffscreenCanvas|undefined,deltaPaint:OffscreenCanvas|undefined;
 let pigmentPoints=0;
-let blankOil=false,blankOilCpu=false;
+let blankOil=false,oilCpu=false;
 let blankOilPatch:OffscreenCanvas|undefined;
 let oilPreviewKey:string|undefined,oilPreviewRegion:RasterRegion|undefined;
 let oilPreviewDelivery:Promise<void>|undefined;
@@ -172,7 +172,7 @@ worker.onmessage=async({data:j})=>{
    return;
   }
   if(j.kind!=='update'){
-   blankOil=!!j.blankOil;blankOilCpu=blankOil&&j.currentOilCpu===true;
+   blankOil=!!j.blankOil;oilCpu=j.currentOilCpu===true;
    oilPigment=oilHeight=undefined;oilPreviewKey=undefined;oilPreviewRegion=undefined;oilPreviewDelivery=undefined;
    activeStroke=undefined;activeStrokeToken=0;characterPreviewKey=undefined;characterMaskBounds=undefined;
    compactReplies=!!j.compactReplies;pigmentPoints=0;
@@ -299,7 +299,7 @@ worker.onmessage=async({data:j})=>{
     mask.globalAlpha=s.opacity;
     drawStroke(mask,s,'final',geometry,false,true);
     mask.restore();
-    if(blankOilCpu){
+    if(oilCpu){
      // A software drawing surface already holds CPU pixels. Sending those
      // directly avoids waiting for the browser to transfer a graphics image.
      const oilPixels=mask.getImageData(0,0,r.width,r.height);
@@ -406,6 +406,11 @@ worker.onmessage=async({data:j})=>{
    for(let y=0;y<r.height;y++)lastPixels.set(data.subarray(y*r.width*4,(y+1)*r.width*4),((r.y+y)*target.width+r.x)*4);
    for(let ty=0;ty<r.height;ty+=64)for(let tx=0;tx<r.width;tx+=64){let left=64,top=64,right=0,bottom=0;for(let y=ty;y<Math.min(ty+64,r.height);y++)for(let x=tx;x<Math.min(tx+64,r.width);x++){const at=(y*r.width+x)*4,from=((r.y+y)*target.width+r.x+x)*4;if(r.x+x<support.x||r.y+y<support.y||r.x+x>=support.x+support.width||r.y+y>=support.y+support.height||base32[from/4]===data32[at/4]||!nativePixelsDiffer(deltaBase,data,from,at))continue;ownership[at+3]=255;paint32[at/4]=data32[at/4];left=Math.min(left,x-tx);top=Math.min(top,y-ty);right=Math.max(right,x-tx+1);bottom=Math.max(bottom,y-ty+1);}tiles.push(right>left&&bottom>top?{x:r.x+tx+left,y:r.y+ty+top,w:right-left,h:bottom-top}:{x:r.x+tx,y:r.y+ty,w:0,h:0});}
    const bitmap=await createImageBitmap(target,r.x,r.y,r.width,r.height);pendingBitmaps.push(bitmap);if(j.token!==token)return;worker.postMessage({token:j.token,serial:j.serial,region:r,final:j.final,bitmap,maskData:ownership,paintData:paint,tiles,support},[bitmap,ownership.buffer as ArrayBuffer,paint.buffer as ArrayBuffer]);pendingBitmaps=[];return;
+  }
+  if(oilCpu&&(s.impastoVersion??0)>=26&&!j.nativeDelta){
+   const oilPixels=tc.getImageData(r.x,r.y,r.width,r.height);
+   worker.postMessage({token:j.token,serial:j.serial,oilPixels,region:r,final:j.final},[oilPixels.data.buffer]);
+   return;
   }
   const bitmap=await createImageBitmap(target,r.x,r.y,r.width,r.height);pendingBitmaps.push(bitmap);
   if(j.token!==token){bitmap.close();return;}

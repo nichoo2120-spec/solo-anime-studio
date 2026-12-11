@@ -61,9 +61,6 @@ class NibLane {
  }
 }
 
-/** Most samples the provisional nib paints. Paint further behind waits for
- * the exact worker instead of making this patch slower than a display frame. */
-const maxNibPoints=400;
 const union=(a:RasterRegion|undefined,b:RasterRegion|undefined)=>{
  if(!a)return b;if(!b)return a;
  const x=Math.min(a.x,b.x),y=Math.min(a.y,b.y);
@@ -104,7 +101,7 @@ export class OilNibOverlay{
  dispose(){this.reset();this.lane.remove(this);}
  /** Ask for newer nib pixels. Called with every pen sample. */
  want(s:Stroke,accepted:number,width:number,height:number){
-  if(s.points.length<2||s.points.length<=accepted){this.wanted=undefined;return;}
+  if(s.points.length<=accepted){this.wanted=undefined;return;}
   this.wanted={stroke:s,accepted,width,height};
   this.send();
  }
@@ -149,7 +146,6 @@ export class OilNibOverlay{
   const joined=Math.max(0,Math.min(accepted,count)-1);
   let from=joined,travel=0;
   while(from>0&&travel<overlap){travel+=Math.hypot(points[from].x-points[from-1].x,points[from].y-points[from-1].y);from--;}
-  from=Math.max(from,count-maxNibPoints);
   const {points:_points,...metadata}=s;
   // The worker keeps the whole stroke so its partial render can use the
   // stroke's overall opacity; only new samples cross the thread boundary.
