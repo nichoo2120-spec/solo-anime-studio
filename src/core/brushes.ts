@@ -18,7 +18,7 @@ export type BrushCategory='Pencil'|'Ink'|'Paint'|'Eraser'|typeof natureCategory|
 export type BrushFamily='coloring'|'paint'|'media'|'watercolor'|'blend';
 export type BrushPreset={id:string;name:string;category:BrushCategory;family?:BrushFamily;defaults:BrushSettings;settings:BrushSettings;custom?:boolean;pack?:string};
 export type BrushMode='paint'|'mix';
-export type BrushLibrary={brushId:string;eraserId:string;mode:BrushMode;presets:BrushPreset[]};
+export type BrushLibrary={brushId:string;eraserId:string;mode:BrushMode;presets:BrushPreset[];archivedOilPresets?:BrushPreset[]};
 const common:BrushSettings={size:4,opacity:.85,color:'#30343a',stabilization:.25,smoothness:25,pressure:true,pressureWidth:true,pressureOpacity:false,response:1,pressureCurve:linearPressure,taperStart:0,taperEnd:0,tolerance:24,textureStrength:.12};
 function preset(id:string,name:string,category:BrushCategory,patch:Partial<BrushSettings>,family?:BrushFamily):BrushPreset{const defaults={...common,brushKind:id,...patch};return {id,name,category,family,defaults,settings:{...defaults}};}
 /** Retired library entry; its renderer and custom saved variants stay supported. */
@@ -93,7 +93,9 @@ export const stockPresets:BrushPreset[]=[
 const watercolorSettings=(s:Partial<BrushSettings>|undefined)=>s?.brushKind==='watercolor'||typeof s?.brushTip==='string'&&isWatercolorTip(s.brushTip)||s?.watercolorStyle!==undefined;
 /** Retired preset identities stay retired even if their cached settings changed. */
 const retiredWatercolorPreset=(p:Partial<BrushPreset>|undefined)=>!!p&&(typeof p.id==='string'&&/^watercolor(?:-|$)/.test(p.id)||watercolorSettings(p.settings)||watercolorSettings(p.defaults));
-export function newBrushLibrary():BrushLibrary{return {brushId:'hb',eraserId:'eraser-hard',mode:'paint',presets:stockPresets.map(p=>({...p,defaults:{...p.defaults},settings:{...p.settings}}))};}
+const retiredOilPreset=(p:Partial<BrushPreset>|undefined)=>!!p&&(p.category===oilCategory||
+ (typeof p.id==='string'&&p.id.startsWith('oil-'))||!!p.settings?.impastoVersion||!!p.defaults?.impastoVersion);
+export function newBrushLibrary():BrushLibrary{return {brushId:'hb',eraserId:'eraser-hard',mode:'paint',presets:stockPresets.filter(p=>!retiredOilPreset(p)).map(p=>({...p,defaults:{...p.defaults},settings:{...p.settings}}))};}
 export function sanitizeBrush(value:unknown,fallback:BrushSettings):BrushSettings{
  if(!value||typeof value!=='object')return {...fallback};const p=value as Partial<BrushSettings>,result={...fallback};
  for(const [key,min,max] of [['inkEdgeSharpness',0,1],['inkProfileLength',24,1000],['edgeDarkness',0,1],['inkImageAmount',0,1],['inkImageScale',.25,8],['inkTipRoundness',.1,1],['inkTipAngle',-180,180],['inkGrainScale',.25,8],['inkFlowAmount',0,1],['inkFlowLength',24,1000],['size',.1,500],['opacity',0,1],['stabilization',0,1],['smoothness',0,100],['response',.2,3],['taperStart',0,1],['taperEnd',0,1],['minSize',0,1],['maxSize',0,1],['minOpacity',0,1],['maxOpacity',0,1],['textureStrength',0,1],['tolerance',0,255],['tipAngle',-180,180],['tipSpacing',.02,.5],['flow',0,1],['hardness',0,1],['mixAmount',0,1],['mixPickupLen',.2,4],['mixHoldLen',.5,12],['mixStreak',0,1],['mixPaintLoad',0,1],['pigmentPooling',0,1],['pigmentAmount',0,1],['waterAmount',0,1],['edgeSoftness',0,1],['dryness',0,1],['pigmentBuildup',0,1],['pigmentDepletion',0,1],['wetDiffusion',0,1],['edgeBleeding',0,1]] as const){const n=p[key];if(typeof n==='number'&&Number.isFinite(n))(result[key] as number)=Math.max(min,Math.min(max,n));}
@@ -135,6 +137,12 @@ export function sanitizeBrush(value:unknown,fallback:BrushSettings):BrushSetting
 }
 export function restoreBrushLibrary(value:unknown):BrushLibrary{
  const fresh=newBrushLibrary();if(!value||typeof value!=='object')return fresh;const old=value as BrushLibrary;
+ const savedPresets=Array.isArray(old.presets)?old.presets:[];
+ const archived=new Map<string,BrushPreset>();
+ for(const preset of [...(Array.isArray(old.archivedOilPresets)?old.archivedOilPresets:[]),...savedPresets]){
+  if(retiredOilPreset(preset)&&typeof preset.id==='string')archived.set(preset.id,preset);
+ }
+ if(archived.size)fresh.archivedOilPresets=[...archived.values()];
  if(Array.isArray(old.presets)){
   fresh.presets=fresh.presets.map(stock=>{const saved=old.presets.find(p=>p?.id===stock.id);if(!saved)return stock;const settings=sanitizeBrush(saved.settings,stock.defaults);
    if(['studio-ink','contour-flow'].includes(stock.id)&&saved.defaults?.inkFlowAmount===undefined){
@@ -159,9 +167,10 @@ export function restoreBrushLibrary(value:unknown):BrushLibrary{
    const graphite:{[key:string]:string}={hb:'graphite-hb','2b':'graphite-2b',mechanical:'graphite-mechanical',blue:'graphite-blue'};
    if(graphite[stock.id]&&settings.brushKind===stock.id)settings.brushKind=graphite[stock.id];
    return {...stock,settings};});
-  for(const custom of old.presets)if(custom?.custom&&!retiredWatercolorPreset(custom)&&typeof custom.id==='string'&&!fresh.presets.some(p=>p.id===custom.id)&&typeof custom.name==='string'&&['Pencil','Ink','Paint','Eraser',natureCategory,importedCategory,oilCategory].includes(custom.category)){let fallback=[...stockPresets,legacyAirbrushPreset].find(p=>p.settings.brushKind===custom.settings?.brushKind)?.settings??(custom.category===oilCategory?stockPresets.find(p=>p.id==='oil-bristle')!.settings:common);if(['studio-ink','contour-flow'].includes(custom.settings?.brushKind??'')&&custom.settings?.inkFlowAmount===undefined)fallback={...fallback,inkFlowAmount:undefined,inkFlowLength:undefined};if(custom.settings?.smudgeVersion===2&&custom.settings?.brushTip==='color-blender')fallback=stockPresets.find(p=>p.id==='smudge-bristle')!.settings;if((custom.settings?.dryBristleVersion===1||custom.settings?.dryBristleVersion===2)&&fallback.dryBristleVersion===3)fallback={...fallback,dryBristleVersion:custom.settings.dryBristleVersion,dryMaterial:custom.settings.dryBristleVersion===1?undefined:custom.settings.dryMaterial};fresh.presets.push({...custom,name:custom.name.slice(0,custom.category===importedCategory?512:60),defaults:{...sanitizeBrush(custom.defaults,fallback),brushTip:isPaintTip(custom.defaults?.brushTip)?custom.defaults.brushTip:'round'},settings:{...sanitizeBrush(custom.settings,fallback),brushTip:isPaintTip(custom.settings?.brushTip)?custom.settings.brushTip:'round'}});}
+  for(const custom of old.presets)if(custom?.custom&&!retiredWatercolorPreset(custom)&&!retiredOilPreset(custom)&&typeof custom.id==='string'&&!fresh.presets.some(p=>p.id===custom.id)&&typeof custom.name==='string'&&['Pencil','Ink','Paint','Eraser',natureCategory,importedCategory].includes(custom.category)){let fallback=[...stockPresets,legacyAirbrushPreset].find(p=>p.settings.brushKind===custom.settings?.brushKind)?.settings??common;if(['studio-ink','contour-flow'].includes(custom.settings?.brushKind??'')&&custom.settings?.inkFlowAmount===undefined)fallback={...fallback,inkFlowAmount:undefined,inkFlowLength:undefined};if(custom.settings?.smudgeVersion===2&&custom.settings?.brushTip==='color-blender')fallback=stockPresets.find(p=>p.id==='smudge-bristle')!.settings;if((custom.settings?.dryBristleVersion===1||custom.settings?.dryBristleVersion===2)&&fallback.dryBristleVersion===3)fallback={...fallback,dryBristleVersion:custom.settings.dryBristleVersion,dryMaterial:custom.settings.dryBristleVersion===1?undefined:custom.settings.dryMaterial};fresh.presets.push({...custom,name:custom.name.slice(0,custom.category===importedCategory?512:60),defaults:{...sanitizeBrush(custom.defaults,fallback),brushTip:isPaintTip(custom.defaults?.brushTip)?custom.defaults.brushTip:'round'},settings:{...sanitizeBrush(custom.settings,fallback),brushTip:isPaintTip(custom.settings?.brushTip)?custom.settings.brushTip:'round'}});}
  }
  if(old.brushId==='airbrush'){fresh.brushId='color-air';const saved=old.presets?.find(p=>p.id==='airbrush'),target=fresh.presets.find(p=>p.id==='color-air')!;if(saved){const migrated=sanitizeBrush(saved.settings,legacyAirbrushPreset.defaults);target.settings={...target.settings,size:migrated.size,color:migrated.color};}}
+ else if(archived.has(old.brushId)||stockPresets.some(p=>p.id===old.brushId&&retiredOilPreset(p)))fresh.brushId='soft-paint';
  else if(fresh.presets.some(p=>p.id===old.brushId&&p.category!=='Eraser'))fresh.brushId=old.brushId;
  else if(typeof old.brushId==='string'&&/^watercolor(?:-|$)/.test(old.brushId)||Array.isArray(old.presets)&&old.presets.some(p=>p?.id===old.brushId&&retiredWatercolorPreset(p)))fresh.brushId='soft-paint';
  // Mix mode was removed from the brush UI. Always open saved brush libraries

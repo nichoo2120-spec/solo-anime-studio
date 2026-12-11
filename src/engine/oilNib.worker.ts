@@ -84,16 +84,23 @@ worker.onmessage=({data})=>{
    const origin=s.points[0],end=s.points[index];
    const dx=end.x-origin.x,dy=end.y-origin.y,step=Math.hypot(dx,dy);
    if(step>.5){
+    // Mask only the overlap near the join. A full-patch gradient would
+    // fade out fresh paint when the pen doubles back past the join.
     const gradient=ctx.createLinearGradient(origin.x-box.x,origin.y-box.y,end.x-box.x,end.y-box.y);
-    gradient.addColorStop(0,'transparent');
-    // Faint where the exact paint ends; full past its rounded end.
+    gradient.addColorStop(0,'#000');
     const joint=s.points[Math.min(join,s.points.length-1)];
     const at=((joint.x-origin.x)*dx+(joint.y-origin.y)*dy)/(step*step);
-    if(at>0&&at<1)gradient.addColorStop(at,'rgba(0,0,0,.25)');
-    gradient.addColorStop(1,'#000');
-    ctx.globalCompositeOperation='destination-in';
-    ctx.fillStyle=gradient;
-    ctx.fillRect(0,0,box.width,box.height);
+    if(at>0&&at<1)gradient.addColorStop(at,'rgba(0,0,0,.75)');
+    gradient.addColorStop(1,'transparent');
+    ctx.globalCompositeOperation='destination-out';
+    ctx.strokeStyle=gradient;
+    ctx.lineWidth=s.size*1.7;
+    ctx.lineCap='round';
+    ctx.lineJoin='round';
+    ctx.beginPath();
+    ctx.moveTo(origin.x-box.x,origin.y-box.y);
+    for(let i=1;i<=index;i++)ctx.lineTo(s.points[i].x-box.x,s.points[i].y-box.y);
+    ctx.stroke();
     ctx.globalCompositeOperation='source-over';
    }
   }
