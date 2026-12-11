@@ -222,7 +222,7 @@ for(const backend of ['cpu','legacy-webgl2','software-webgl','hardware-webgl'] a
       engine.setInput('brush',{...preset.settings,impastoVersion:version,color:'#bb761c',size});
       await frame();await frame();
       const costs:number[]=[];
-      let begin=0,first=Infinity;
+      let begin=0,first=Infinity,firstRender=0,firstReadback=0;
       engine.render=()=>{
        const start=performance.now();
        render();
@@ -230,8 +230,14 @@ for(const backend of ['cpu','legacy-webgl2','software-webgl','hardware-webgl'] a
        costs.push(performance.now()-start);
        if(!Number.isFinite(first)){
         const ctx=canvas.getContext('2d')!;
+        const painted=performance.now();
         const d=ctx.getImageData(350*devicePixelRatio,330*devicePixelRatio,1,1).data;
-        if(d[0]>d[2]+35)first=performance.now()-begin;
+        if(d[0]>d[2]+35){
+         const verified=performance.now();
+         first=verified-begin;
+         firstRender=painted-begin;
+         firstReadback=verified-painted;
+        }
        }
       };
       const send=(type:string,i:number)=>{
@@ -244,12 +250,14 @@ for(const backend of ['cpu','legacy-webgl2','software-webgl','hardware-webgl'] a
       begin=performance.now();send('pointerdown',0);
       for(let i=1;i<=20;i++){send('pointermove',i);await frame();}
       const released=performance.now();
-      send('pointerup',20);engine.render();await engine.renderer.whenSettled();
-      const penUp=performance.now()-released,undoStart=performance.now();
+      send('pointerup',20);engine.render();
+      const penUp=performance.now()-released;
+      await engine.renderer.whenSettled();
+      const undoStart=performance.now(),exactSettle=undoStart-released;
       engine.historyNavigation('undo');engine.render();
       costs.sort((a,b)=>a-b);
       engine.render=render;
-      rows.push({preset:preset.id,size,p95:costs[Math.ceil(costs.length*.95)-1],first:Number.isFinite(first)?first:null,penUp,undo:performance.now()-undoStart});
+      rows.push({preset:preset.id,size,p95:costs[Math.ceil(costs.length*.95)-1],first:Number.isFinite(first)?first:null,firstRender,firstReadback,penUp,exactSettle,undo:performance.now()-undoStart});
      }
     }finally{engine.dispose();canvas.remove();}
     return rows;

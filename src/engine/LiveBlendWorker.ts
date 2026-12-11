@@ -285,9 +285,9 @@ export class LiveBlendWorker{
    return {preview,done:Promise.resolve(preview)};
   }
   if(j.oilTip){j.oilFinal=s;this.updateOilTip(s);}
-  if(j.blankOil&&j.initialOilContact&&j.initialOilBounds&&s.points.length>1&&oilHardwareUnavailable()){
+  if(j.blankOil&&j.initialOilContact&&j.initialOilBounds&&s.points.length>1&&!this.nib.visible&&oilHardwareUnavailable()){
    // The worker can still be loading on the first quick stroke after startup.
-   // A small patch can finish immediately with the same raster used to replay it.
+   // Fill in a small release synchronously only when there is no nib to keep it visible.
    const bounds=strokeRasterBounds(s,j.source.width,j.source.height);
    if(bounds.width*bounds.height<=32_768){
     const preview=this.surface,ctx=preview.getContext('2d')!;
