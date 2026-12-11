@@ -75,7 +75,7 @@ describe('Create Your Own Brush v0.5.241',()=>{
   lib=duplicateCustomBrush(lib,id);expect(customBrushes(lib)).toHaveLength(2);expect(customBrushes(lib)[1].name).toBe('Renamed copy');
   const before=lib.presets.length;expect(deleteCustomBrush(lib,'paint').presets.length).toBe(before);
   lib=deleteCustomBrush(lib,customBrushes(lib)[1].id);expect(customBrushes(lib)).toHaveLength(1);expect(lib.presets.some(p=>p.id===lib.brushId)).toBe(true);
-  for(const s of stockPresets)expect(lib.presets.some(p=>p.id===s.id),s.id).toBe(true);
+  for(const s of newBrushLibrary().presets)expect(lib.presets.some(p=>p.id===s.id),s.id).toBe(true);
  });
  it('custom brushes are saved with the app (library round trip)',()=>{
   let lib=newBrushLibrary();lib=createCustomBrush(lib,'Keep me',activePreset(lib),{...activePreset(lib).settings,tsEnabled:true,tsRoundness:.3,bbEnabled:true});
