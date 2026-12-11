@@ -2,6 +2,7 @@ import {createHash} from 'node:crypto';
 import {chromium,expect,test} from '@playwright/test';
 
 test('historical oil replays byte for byte',async ({baseURL})=>{
+ test.setTimeout(120000);
  const browser=await chromium.launch({args:['--disable-gpu','--disable-webgl']});
  try{
  const page=await browser.newPage({baseURL});

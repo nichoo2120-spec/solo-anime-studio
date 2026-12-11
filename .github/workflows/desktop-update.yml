@@ -51,7 +51,7 @@ jobs:
       - run: npm test -- --maxWorkers=2
       - run: node --test tests/desktop-update.test.cjs tests/desktop-release.test.cjs
       - run: npx playwright install chromium
-      - run: npx playwright test tests/browser/oil-contact-v268.spec.ts tests/browser/impasto-contact-v267.spec.ts tests/browser/impasto-v264.spec.ts tests/browser/flat-oil-carry-v278.spec.ts tests/browser/oil-finish-v279.spec.ts tests/browser/oil-worker-v280.spec.ts tests/browser/flat-bristle-oil-v283.spec.ts tests/browser/impasto-v24.spec.ts tests/browser/oil-stroke-queue.spec.ts
+      - run: npx playwright test tests/browser/oil-contact-v268.spec.ts tests/browser/impasto-contact-v267.spec.ts tests/browser/impasto-v264.spec.ts tests/browser/flat-oil-carry-v278.spec.ts tests/browser/oil-finish-v279.spec.ts tests/browser/oil-worker-v280.spec.ts tests/browser/flat-bristle-oil-v283.spec.ts tests/browser/impasto-v24.spec.ts tests/browser/oil-stroke-queue.spec.ts tests/browser/oil-release-parity-v294.spec.ts tests/browser/oil-release-visibility-v294.spec.ts
       - run: npx playwright test tests/browser/distort-preview-v214.spec.ts tests/browser/transform-v116.spec.ts tests/browser/transform-modes-v116.spec.ts
       - run: npx playwright test tests/browser/reselection-loop-v215.spec.ts tests/browser/brush-blend-v4.spec.ts
       - run: npx playwright test tests/browser/large-blend-performance.spec.ts tests/browser/crisp-ink-v248.spec.ts
