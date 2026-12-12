@@ -89,6 +89,7 @@ export const stockPresets:BrushPreset[]=[
  preset('eraser-hard','Hard Eraser','Eraser',{size:24,opacity:1,textureStrength:0,smoothness:0}),
  preset('eraser-soft','Soft Eraser','Eraser',{size:45,opacity:.6,textureStrength:0,smoothness:0}),
  ...naturePresets.map(([id,name,color])=>preset('nature-'+id,name,natureCategory,{color,size:id.startsWith('cloud')?96:58,nature:natureSettings(id),brushTip:'round',pressureOpacity:false,taperStart:0,taperEnd:0})),
+ preset('real-oil','Real Oil','Paint',{brushTip:'flat-bristle',size:67,opacity:1,pressureWidth:true,stabilization:0,smoothness:0,textureStrength:0},'media'),
 ];
 const watercolorSettings=(s:Partial<BrushSettings>|undefined)=>s?.brushKind==='watercolor'||typeof s?.brushTip==='string'&&isWatercolorTip(s.brushTip)||s?.watercolorStyle!==undefined;
 /** Retired preset identities stay retired even if their cached settings changed. */
@@ -180,7 +181,7 @@ export function updatePreset(library:BrushLibrary,id:string,settings:BrushSettin
 export function brushList(library:BrushLibrary,category:BrushCategory,family?:BrushFamily){
  return library.presets.filter(p=>p.category===category&&(!family||p.family===family)&&!isRetiredBlendPresetId(p.id));
 }
-export const brushSupportsMix=(preset:BrushPreset)=>preset.category!=='Eraser'&&preset.category!==natureCategory&&preset.category!==importedCategory;
+export const brushSupportsMix=(preset:BrushPreset)=>preset.settings.brushKind!=='real-oil'&&preset.category!=='Eraser'&&preset.category!==natureCategory&&preset.category!==importedCategory;
 export function mixifiedBrushSettings(settings:BrushSettings):BrushSettings{
  return {...settings,nativeMixEnabled:true,mixColors:false,bbEnabled:true,
   bbMix:settings.bbMix??settings.mixAmount,bbPaintLoad:settings.bbPaintLoad??settings.mixPaintLoad,

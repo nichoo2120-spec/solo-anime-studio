@@ -5,7 +5,7 @@ import {blendModes,blendRenderStyles} from '../src/core/brushBlend';
 import {mixerPresets,mixerRecipe} from '../src/core/mixerBrush';
 describe('Mixer Brush capture',()=>{
  it('routes every stock paint preset, mode, style and opacity through v11',()=>{
-  for(const preset of stockPresets.filter(p=>p.category!=='Eraser'))
+  for(const preset of stockPresets.filter(p=>p.id!=='real-oil'&&p.category!=='Eraser'))
    for(const opacity of [.44,1])for(const bbMode of blendModes)
     for(const bbRenderStyle of Object.keys(blendRenderStyles) as (keyof typeof blendRenderStyles)[]){
      const s=brushStrokeMetadata({...preset.settings,opacity,bbMode,bbRenderStyle,bbEnabled:true} as typeof preset.settings,true);
