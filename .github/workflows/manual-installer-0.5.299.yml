@@ -1,0 +1,33 @@
+name: Windows manual installer
+on:
+  push:
+    branches: [manual-installer-0.5.299]
+permissions:
+  contents: read
+jobs:
+  installer:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - run: npx tsc -b
+      - run: npm test -- --maxWorkers=2
+      - run: npx playwright install chromium
+      - run: npx playwright test tests/browser/brush-workspace-v252.spec.ts tests/browser/real-oil.spec.ts tests/browser/impasto-legacy-pixels.spec.ts tests/browser/oil-release-parity-v294.spec.ts
+      - run: npm run dist:win
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+      - run: node scripts/release-desktop.cjs verify
+      - run: node tests/desktop-smoke.mjs
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SoloAnimeStudio-0.5.299-Windows-Preview
+          path: release/SoloAnimeStudio-Setup-0.5.299.exe
+          if-no-files-found: error
